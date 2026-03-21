@@ -5720,15 +5720,15 @@
   inset: 0;
   z-index: 12;
   display: grid;
-  place-items: end center;
+  place-items: center;
   padding: 18px 14px;
   background: rgba(0, 0, 0, 0.42);
   backdrop-filter: blur(10px);
 }
 
 .lsSummarySheet {
-  width: min(860px, 100%);
-  animation: sdToastIn 220ms ease-out both;
+  width: min(1180px, 100%);
+  animation: lsPopIn 220ms ease-out both;
 }
 
 @media (max-width: 720px) {
