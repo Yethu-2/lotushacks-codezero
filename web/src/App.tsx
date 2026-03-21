@@ -5096,7 +5096,6 @@ function AIVoiceLabPage({
   const [recording, setRecording] = useState(false)
   const [sttLoading, setSttLoading] = useState(false)
   const [sttError, setSttError] = useState<string | null>(null)
-  const [backendStatus, setBackendStatus] = useState<{ ok: boolean; message: string } | null>(null)
   const [hintOpen, setHintOpen] = useState(false)
   const [finished, setFinished] = useState(false)
   const [mode, setMode] = useState<'ai' | 'student'>('ai')
@@ -5172,33 +5171,6 @@ function AIVoiceLabPage({
     }, 1000)
     return () => window.clearInterval(id)
   }, [part2PrepRemaining, promptIndex])
-
-  useEffect(() => {
-    let active = true
-    const run = async () => {
-      try {
-        const res = await fetch(`${apiBaseUrl}/health`)
-        if (!res.ok) throw new Error(String(res.status))
-        const data = (await res.json()) as { ok?: boolean }
-        if (!active) return
-        const ok = !!data?.ok
-        setBackendStatus({
-          ok,
-          message: ok ? 'Backend connected' : 'Backend returned an error',
-        })
-      } catch {
-        if (!active) return
-        setBackendStatus({
-          ok: false,
-          message: `Cannot reach backend at ${apiBaseUrl}`,
-        })
-      }
-    }
-    run()
-    return () => {
-      active = false
-    }
-  }, [apiBaseUrl])
 
   const playTts = useCallback(
     async (text: string) => {
@@ -5916,9 +5888,6 @@ function AIVoiceLabPage({
           {started && !finished && mode === 'student' ? (
             <div className="lsAnswerPop" role="group" aria-label="Your answer">
               <div className="lsHintTitle">{promptIndex === 2 ? 'Part 2 Long Turn (no interruption)' : 'Your Answer'}</div>
-              {backendStatus ? (
-                <div className="lsTranscriptHint">{backendStatus.message}</div>
-              ) : null}
               {promptIndex === 2 ? (
                 <div className="lsAnswerRow">
                   <button
