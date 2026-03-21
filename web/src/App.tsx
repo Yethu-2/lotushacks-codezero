@@ -29,6 +29,12 @@ type StudyPlanItem = {
 const EXAM_DATE_STORAGE_KEY = 'ielts_exam_date_v1'
 const STUDY_PLAN_STORAGE_KEY_PREFIX = 'ielts_study_plan_v1_'
 
+let agoraSdkPromise: Promise<typeof import('agora-rtc-sdk-ng')> | null = null
+function preloadAgoraSdk() {
+  if (!agoraSdkPromise) agoraSdkPromise = import('agora-rtc-sdk-ng')
+  return agoraSdkPromise
+}
+
 declare global {
   interface Window {
     google?: {
@@ -1221,6 +1227,11 @@ function TutorBioPage({
   onBook: () => void
   onJoinBooked: () => void
 }) {
+  useEffect(() => {
+    if (tutor.availability.kind !== 'live') return
+    void preloadAgoraSdk()
+  }, [tutor.availability.kind])
+
   return (
     <main className="tbShell">
       <div className="tmBg" aria-hidden="true" />
@@ -1323,18 +1334,22 @@ function StudentLiveStudioWatchPage({
   )
   const [joined, setJoined] = useState(false)
   const [callError, setCallError] = useState<string | null>(null)
-  const [liveStatus, setLiveStatus] = useState<'idle' | 'fetching_token' | 'joining' | 'connected' | 'waiting_video' | 'playing'>('idle')
+  const [liveStatus, setLiveStatus] = useState<
+    'idle' | 'loading_engine' | 'fetching_token' | 'joining' | 'connected' | 'waiting_video' | 'playing'
+  >('idle')
   const remoteVideoRef = useRef<HTMLDivElement | null>(null)
   const rtcRef = useRef<{
     client: IAgoraRTCClient
     uid: number
     channelName: string
   } | null>(null)
+  const joinInFlightRef = useRef(false)
 
   const leave = useCallback(async () => {
     const rtc = rtcRef.current
     if (!rtc) return
     rtcRef.current = null
+    joinInFlightRef.current = false
     setJoined(false)
     setCallError(null)
     setLiveStatus('idle')
@@ -1350,15 +1365,18 @@ function StudentLiveStudioWatchPage({
   }, [])
 
   const join = useCallback(async () => {
-    if (joined) return
+    if (rtcRef.current) return
+    if (joinInFlightRef.current) return
+    joinInFlightRef.current = true
     setCallError(null)
-    setLiveStatus('fetching_token')
-    const mod = (await import('agora-rtc-sdk-ng')) as typeof import('agora-rtc-sdk-ng')
+    setLiveStatus('loading_engine')
+    const mod = await preloadAgoraSdk()
     const AgoraRTC = mod.default
     const uid = Math.floor(Math.random() * 1_000_000_000) + 1
     const channelName = `studio_${tutor.id}`
     const client = AgoraRTC.createClient({ mode: 'rtc', codec: 'vp8' })
     try {
+      setLiveStatus('fetching_token')
       const tokenRes = await fetch(`${apiBaseUrl}/api/agora/token`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -1394,7 +1412,7 @@ function StudentLiveStudioWatchPage({
         setLiveStatus((s) => (s === 'playing' ? 'waiting_video' : s))
       })
 
-      const joinTimeoutMs = 12_000
+      const joinTimeoutMs = 9_000
       await Promise.race([
         client.join(appId, channelName, token, uid),
         new Promise((_, reject) => window.setTimeout(() => reject(new Error('Agora join timed out.')), joinTimeoutMs)),
@@ -1432,8 +1450,14 @@ function StudentLiveStudioWatchPage({
       }
       if (remoteVideoRef.current) remoteVideoRef.current.innerHTML = ''
       setJoined(false)
+      joinInFlightRef.current = false
     }
-  }, [apiBaseUrl, joined, tutor.id])
+    joinInFlightRef.current = false
+  }, [apiBaseUrl, tutor.id])
+
+  useEffect(() => {
+    void preloadAgoraSdk()
+  }, [])
 
   useEffect(() => {
     void join()
@@ -1475,6 +1499,8 @@ function StudentLiveStudioWatchPage({
             <span className="thMono">
               {callError
                 ? 'Error'
+                : liveStatus === 'loading_engine'
+                  ? 'Loading Video Engine'
                 : liveStatus === 'fetching_token'
                   ? 'Fetching Token'
                   : liveStatus === 'joining'
@@ -1498,14 +1524,6 @@ function StudentLiveStudioWatchPage({
               <span className="thMono">studio_{tutor.id.slice(0, 8)}</span>
             </div>
             <div className="thNote" style={{ marginTop: 10 }}>If the teacher hasn’t started streaming yet, you’ll see a blank screen until they publish video.</div>
-            <div style={{ marginTop: 12, display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-              <button className="thBtn" type="button" onClick={() => void leave().finally(() => void join())}>
-                Retry
-              </button>
-              <a className="thBtn" href={`${apiBaseUrl}/api/agora/token`} onClick={(e) => e.preventDefault()}>
-                API: {apiBaseUrl}
-              </a>
-            </div>
           </div>
         </aside>
       </section>
@@ -1909,7 +1927,7 @@ function LiveConsultationPage({
   const joinCall = useCallback(async () => {
     if (joined) return
     setCallError(null)
-    const mod = (await import('agora-rtc-sdk-ng')) as typeof import('agora-rtc-sdk-ng')
+    const mod = await preloadAgoraSdk()
     const AgoraRTC = mod.default
     const uid = Math.floor(Math.random() * 1_000_000_000) + 1
     const channelName = `consult_${sessionId || tutor.id}`
@@ -2838,7 +2856,7 @@ function TeacherLiveStudioPage({
   const startLive = useCallback(async () => {
     if (live) return
     setCallError(null)
-    const mod = (await import('agora-rtc-sdk-ng')) as typeof import('agora-rtc-sdk-ng')
+    const mod = await preloadAgoraSdk()
     const AgoraRTC = mod.default
     const uid = Math.floor(Math.random() * 1_000_000_000) + 1
     const channelName = `studio_${teacherId}`
@@ -3104,7 +3122,7 @@ function PrivateConsultationPage({
   const joinCall = useCallback(async () => {
     if (joined) return
     setCallError(null)
-    const mod = (await import('agora-rtc-sdk-ng')) as typeof import('agora-rtc-sdk-ng')
+    const mod = await preloadAgoraSdk()
     const AgoraRTC = mod.default
     const uid = Math.floor(Math.random() * 1_000_000_000) + 1
     const channelName = `consult_${sessionId || tutorId}`
