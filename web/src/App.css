@@ -4430,6 +4430,7 @@
   justify-content: center;
   gap: 10px;
   padding-top: 10px;
+  padding-bottom: 14px;
   flex-wrap: wrap;
 }
 
@@ -4494,10 +4495,11 @@
 }
 
 .lsHintPop {
-  position: absolute;
-  bottom: 58px;
-  left: 50%;
-  transform: translateX(-50%);
+  position: relative;
+  bottom: auto;
+  left: auto;
+  transform: none;
+  margin: 0 auto;
   width: min(560px, 100%);
   border-radius: 18px;
   border: 1px solid rgba(255, 255, 255, 0.14);
@@ -4509,10 +4511,11 @@
 }
 
 .lsAnswerPop {
-  position: absolute;
-  bottom: 58px;
-  left: 50%;
-  transform: translateX(-50%);
+  position: relative;
+  bottom: auto;
+  left: auto;
+  transform: none;
+  margin: 0 auto;
   width: min(700px, 100%);
   border-radius: 18px;
   border: 1px solid rgba(255, 255, 255, 0.14);
