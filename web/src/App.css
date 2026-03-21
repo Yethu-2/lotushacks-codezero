@@ -3380,6 +3380,70 @@
   animation: sdToastIn 220ms ease-out both;
 }
 
+.lsAnswerPop {
+  position: absolute;
+  bottom: 58px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(700px, 100%);
+  border-radius: 18px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(0, 0, 0, 0.66);
+  backdrop-filter: blur(16px);
+  box-shadow: 0 28px 75px rgba(0, 0, 0, 0.6);
+  padding: 12px;
+  animation: sdToastIn 220ms ease-out both;
+  display: grid;
+  gap: 10px;
+}
+
+.lsAnswerInput {
+  width: 100%;
+  resize: vertical;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.06);
+  color: rgba(255, 255, 255, 0.92);
+  padding: 10px 12px;
+  font-family: var(--mono);
+  font-size: 13px;
+  line-height: 1.4;
+  outline: none;
+}
+
+.lsAnswerInput:focus {
+  border-color: rgba(56, 189, 248, 0.35);
+}
+
+.lsAnswerRow {
+  display: flex;
+  gap: 10px;
+  justify-content: flex-end;
+}
+
+.lsVoiceRow {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+
+.lsVoiceInput {
+  flex: 1;
+  min-width: 180px;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.06);
+  color: rgba(255, 255, 255, 0.92);
+  padding: 10px 12px;
+  font-family: var(--mono);
+  font-size: 13px;
+  outline: none;
+}
+
+.lsVoiceInput:focus {
+  border-color: rgba(56, 189, 248, 0.35);
+}
+
 .lsHintTitle {
   font-family: var(--heading);
   font-weight: 950;

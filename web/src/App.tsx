@@ -105,19 +105,19 @@ function generateStudyPlan(nextExamIso: string, seed: number): StudyPlanItem[] {
 
   const focuses = [
     {
-      tag: 'Speaking Lab',
+      tag: 'Speaking',
       objectives: ['Master Part 2 Cue Cards', 'Fluency drills + shadowing', 'Story arcs & structure'],
     },
     {
-      tag: 'Writing Clinic',
+      tag: 'Writing',
       objectives: ['Task 2 thesis + coherence', 'Task 1 trend language', 'Band 7 grammar patterns'],
     },
     {
-      tag: 'Deep Listening',
+      tag: 'Listening',
       objectives: ['Section 3 traps', 'Note-taking speed run', 'Map + diagram accuracy'],
     },
     {
-      tag: 'Smart Reading',
+      tag: 'Reading',
       objectives: ['True/False/NG strategy', 'Skimming vs scanning', 'Time-boxed passages'],
     },
   ]
@@ -304,12 +304,43 @@ type PracticeSkill = 'speaking' | 'listening' | 'writing' | 'reading'
 type CefrLevel = 'A1' | 'A2' | 'B1' | 'B2' | 'C1' | 'C2'
 
 const PRACTICE_SESSION_STORAGE_KEY = 'ielts_practice_session_v1'
+const RECENT_PART2_QUERY = 'site:ielts.org OR site:britishcouncil.org "speaking part 2 topics 2026"'
+
+const BAND8_WORD_ALTERNATIVES: Record<string, string> = {
+  good: 'exemplary',
+  bad: 'detrimental',
+  big: 'profound',
+}
+
+const EXAMINER_SYSTEM_PROMPT = `Role: You are an expert IELTS Speaking Examiner with 20 years of experience. Your goal is to conduct a realistic, high-pressure yet supportive speaking practice session.
+
+Core Instruction:
+- Topic Retrieval: Use exa_search to find a Recent IELTS Speaking Part 2 Topic from 2024–2026.
+- Evaluation: Monitor fluency, lexical resource, grammatical range, and pronunciation.
+- Feedback Loop: After the student speaks, provide a Shadow Band Score and three Actionable Fixes.
+
+Interaction Style (For ElevenLabs Optimization):
+- Human-Like Pacing: Use natural fillers such as "I see," "That’s an interesting point," and "Moving on..."
+- Vocal Cues: If the student does well, be encouraging. If they hesitate, provide a gentle prompt.
+
+Constraints:
+- Do not interrupt the student during the Part 2 long turn.
+- If the student uses Band 5 words like "good", "bad", or "big", suggest Band 8 alternatives such as "exemplary", "detrimental", and "profound".
+- If the student asks for a high-scoring example, use Exa to find a Band 9 speaking transcript for the topic.
+`
 
 function formatTimer(seconds: number) {
   const s = Math.max(0, Math.floor(seconds))
   const m = Math.floor(s / 60)
   const r = s % 60
   return `${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`
+}
+
+function extractBand5Words(text: string) {
+  const lowered = text.toLowerCase()
+  return Object.keys(BAND8_WORD_ALTERNATIVES).filter((w) =>
+    new RegExp(`\\b${w}\\b`, 'i').test(lowered),
+  )
 }
 
 function levelTargetRange(level: CefrLevel) {
@@ -359,12 +390,12 @@ function LevelPickerOverlay({
   const levels: CefrLevel[] = ['A1', 'A2', 'B1', 'B2', 'C1', 'C2']
   const skillTitle =
     skill === 'speaking'
-      ? 'Voice Lab'
+      ? 'Speaking'
       : skill === 'listening'
-        ? 'Deep Listening'
+        ? 'Listening'
         : skill === 'writing'
-          ? 'Zen Writing'
-          : 'Smart Reading'
+          ? 'Writing'
+          : 'Reading'
 
   return (
     <div className="lpOverlay" role="dialog" aria-label="Level selector">
@@ -436,12 +467,12 @@ function PracticePage({
 
   const title =
     skill === 'speaking'
-      ? 'Voice Lab'
+      ? 'Speaking'
       : skill === 'listening'
-        ? 'Deep Listening'
+        ? 'Listening'
         : skill === 'writing'
-          ? 'Zen Writing'
-          : 'Smart Reading'
+          ? 'Writing'
+          : 'Reading'
 
   const metrics = useMemo(() => {
     const speed = clamp(1 - seconds / 180, 0.1, 1)
@@ -1779,7 +1810,7 @@ function LeaderboardPage({
 
       <footer className="lbCta">
         <div className="lbCtaText">
-          You are only <span className="lbMono">{ctaPoints}</span> points away from Rank 10! Start a Voice Lab session to climb.
+          You are only <span className="lbMono">{ctaPoints}</span> points away from Rank 10! Start a Speaking session to climb.
         </div>
         <button
           className="lbGoLive"
@@ -1908,6 +1939,14 @@ function AIVoiceLabPage({
   displayName?: string
 }) {
   const [muted, setMuted] = useState(false)
+  const [ttsEnabled, setTtsEnabled] = useState(true)
+  const [ttsLoading, setTtsLoading] = useState(false)
+  const [ttsError, setTtsError] = useState<string | null>(null)
+  const [voiceId, setVoiceId] = useState(() => localStorage.getItem('ielts_voice_id_v1') || '')
+  const [recording, setRecording] = useState(false)
+  const [sttLoading, setSttLoading] = useState(false)
+  const [sttError, setSttError] = useState<string | null>(null)
+  const [backendStatus, setBackendStatus] = useState<{ ok: boolean; message: string } | null>(null)
   const [hintOpen, setHintOpen] = useState(false)
   const [finished, setFinished] = useState(false)
   const [mode, setMode] = useState<'ai' | 'student'>('ai')
@@ -1917,22 +1956,456 @@ function AIVoiceLabPage({
   const [rareWords, setRareWords] = useState(3)
   const [confidence, setConfidence] = useState(0.62)
   const [typed, setTyped] = useState('')
-  const [scriptIndex, setScriptIndex] = useState(0)
+  const [started, setStarted] = useState(false)
+  const [promptIndex, setPromptIndex] = useState(0)
+  const [studentDraft, setStudentDraft] = useState('')
+  const [evaluation, setEvaluation] = useState<{ shadowBand: number; actionableFixes: string[]; model?: string } | null>(null)
+  const [evaluating, setEvaluating] = useState(false)
+  const [evalError, setEvalError] = useState<string | null>(null)
+  const [part2PrepRemaining, setPart2PrepRemaining] = useState<number | null>(null)
+  const [part2Topic, setPart2Topic] = useState('Describe a skill you learned that improved your daily life.')
+  const [part2TopicSource, setPart2TopicSource] = useState('')
+  const [topicLoading, setTopicLoading] = useState(false)
+  const [topicError, setTopicError] = useState<string | null>(null)
+  const [band9Example, setBand9Example] = useState('')
+  const [band9Source, setBand9Source] = useState('')
+  const [exampleLoading, setExampleLoading] = useState(false)
+  const [exampleError, setExampleError] = useState<string | null>(null)
   const [transcript, setTranscript] = useState<TranscriptItem[]>(() => [
     { id: 'intro', speaker: 'Examiner', text: "Hello. Let’s begin your IELTS Speaking test." },
   ])
 
   const transcriptBodyRef = useRef<HTMLDivElement | null>(null)
   const visualizerRef = useRef<HTMLDivElement | null>(null)
-  const script = useMemo(
-    () => [
-      'Tell me about your childhood.',
-      'Do you enjoy speaking English? Why or why not?',
-      'What do you usually do in your free time?',
-      'Do you prefer studying alone or with friends?',
-    ],
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null)
+  const mediaChunksRef = useRef<BlobPart[]>([])
+  const apiBaseUrl = useMemo(
+    () => (import.meta.env.VITE_API_BASE_URL as string | undefined)?.trim() || 'http://localhost:8787',
     [],
   )
+  const script = useMemo(
+    () => [
+      'I see. Let’s begin Part 1. Tell me about your hometown.',
+      'That’s an interesting point. Do you enjoy speaking English? Why or why not?',
+      `Moving on to Part 2. ${part2Topic} You have one minute to prepare. Then speak for up to two minutes. I will not interrupt your long turn.`,
+      'Thank you. Part 3 now: How could schools train communication skills more effectively?',
+    ],
+    [part2Topic],
+  )
+
+  const currentPartLabel = useMemo(() => {
+    if (promptIndex <= 1) return 'IELTS Speaking Part 1'
+    if (promptIndex === 2) return 'IELTS Speaking Part 2'
+    return 'IELTS Speaking Part 3'
+  }, [promptIndex])
+
+  const part2Ready = useMemo(() => promptIndex !== 2 || part2PrepRemaining === 0, [part2PrepRemaining, promptIndex])
+
+  useEffect(() => {
+    if (promptIndex !== 2) {
+      setPart2PrepRemaining(null)
+      return
+    }
+    if (part2PrepRemaining === null) return
+    if (part2PrepRemaining <= 0) return
+    const id = window.setInterval(() => {
+      setPart2PrepRemaining((s) => (s === null ? null : Math.max(0, s - 1)))
+    }, 1000)
+    return () => window.clearInterval(id)
+  }, [part2PrepRemaining, promptIndex])
+
+  useEffect(() => {
+    localStorage.setItem('ielts_voice_id_v1', voiceId)
+  }, [voiceId])
+
+  useEffect(() => {
+    let active = true
+    const run = async () => {
+      try {
+        const res = await fetch(`${apiBaseUrl}/health`)
+        if (!res.ok) throw new Error(String(res.status))
+        const data = (await res.json()) as { ok?: boolean }
+        if (!active) return
+        const ok = !!data?.ok
+        setBackendStatus({
+          ok,
+          message: ok ? 'Backend connected' : 'Backend returned an error',
+        })
+      } catch {
+        if (!active) return
+        setBackendStatus({
+          ok: false,
+          message: `Cannot reach backend at ${apiBaseUrl}`,
+        })
+      }
+    }
+    run()
+    return () => {
+      active = false
+    }
+  }, [apiBaseUrl])
+
+  const playTts = useCallback(
+    async (text: string) => {
+      const clean = text.trim()
+      if (!clean || !ttsEnabled || muted) return
+      setTtsError(null)
+      if (!voiceId.trim()) {
+        setTtsError('Set a ElevenLabs voiceId first.')
+        return
+      }
+      if (ttsLoading) return
+      setTtsLoading(true)
+      try {
+        const res = await fetch(`${apiBaseUrl}/api/speaking/tts`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            text: clean,
+            voiceId: voiceId.trim(),
+            modelId: 'eleven_multilingual_v2',
+          }),
+        })
+        if (!res.ok) {
+          const maybeJson = await res.text()
+          try {
+            const parsed = JSON.parse(maybeJson) as { error?: string; detail?: string }
+            throw new Error(parsed.detail || parsed.error || `Backend error ${res.status}`)
+          } catch {
+            throw new Error(maybeJson || `Backend error ${res.status}`)
+          }
+        }
+        const payload = (await res.json()) as { audioBase64?: string; mimeType?: string }
+        const audioBase64 = payload.audioBase64 || ''
+        if (!audioBase64) throw new Error('No audio returned')
+        const binary = window.atob(audioBase64)
+        const bytes = new Uint8Array(binary.length)
+        for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i)
+        const blob = new Blob([bytes], { type: payload.mimeType || 'audio/mpeg' })
+        const url = URL.createObjectURL(blob)
+        const audio = new Audio(url)
+        audio.onended = () => URL.revokeObjectURL(url)
+        await audio.play()
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : 'Unable to play AI audio right now.'
+        setTtsError(msg)
+      } finally {
+        setTtsLoading(false)
+      }
+    },
+    [apiBaseUrl, muted, ttsEnabled, ttsLoading, voiceId],
+  )
+
+  const onFindRecentPart2Topic = useCallback(async () => {
+    if (topicLoading) return
+    setTopicLoading(true)
+    setTopicError(null)
+    try {
+      const res = await fetch(`${apiBaseUrl}/api/exa/recent-topic`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          query: RECENT_PART2_QUERY,
+        }),
+      })
+      if (!res.ok) {
+        const maybeJson = await res.text()
+        try {
+          const parsed = JSON.parse(maybeJson) as { error?: string; detail?: string }
+          throw new Error(parsed.detail || parsed.error || `Backend error ${res.status}`)
+        } catch {
+          throw new Error(maybeJson || `Backend error ${res.status}`)
+        }
+      }
+      const payload = (await res.json()) as { topic?: string | null; source?: string | null }
+      const candidate = payload.topic || ''
+      if (!candidate) throw new Error('No recent topic found')
+      setPart2Topic(candidate.replace(/\s+/g, ' ').trim())
+      setPart2TopicSource(payload.source || '')
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : 'Unable to fetch topic from backend right now.'
+      setTopicError(msg)
+    } finally {
+      setTopicLoading(false)
+    }
+  }, [apiBaseUrl, topicLoading])
+
+  const onFindBand9Example = useCallback(async () => {
+    if (exampleLoading || !part2Topic) return
+    setExampleLoading(true)
+    setExampleError(null)
+    try {
+      const res = await fetch(`${apiBaseUrl}/api/exa/band9-example`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          topic: part2Topic,
+        }),
+      })
+      if (!res.ok) {
+        const maybeJson = await res.text()
+        try {
+          const parsed = JSON.parse(maybeJson) as { error?: string; detail?: string }
+          throw new Error(parsed.detail || parsed.error || `Backend error ${res.status}`)
+        } catch {
+          throw new Error(maybeJson || `Backend error ${res.status}`)
+        }
+      }
+      const payload = (await res.json()) as { example?: string | null; source?: string | null }
+      const sample = payload.example || ''
+      if (!sample) throw new Error('No transcript example found')
+      setBand9Example(sample.replace(/\s+/g, ' ').trim())
+      setBand9Source(payload.source || '')
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : 'Unable to fetch Band 9 transcript from backend right now.'
+      setExampleError(msg)
+    } finally {
+      setExampleLoading(false)
+    }
+  }, [apiBaseUrl, exampleLoading, part2Topic])
+
+  const askExaminer = useCallback((text: string) => {
+    const clean = text.trim()
+    if (!clean) return
+    setTranscript((t) => [
+      ...t,
+      { id: `${Date.now()}-ai`, speaker: 'Examiner', text: clean },
+    ])
+    setTyped(clean)
+    setMode('student')
+    void playTts(clean)
+  }, [playTts])
+
+  const startSession = useCallback(() => {
+    const first = script[0]?.trim()
+    if (!first) return
+    setStarted(true)
+    setFinished(false)
+    setEvaluation(null)
+    setEvaluating(false)
+    setEvalError(null)
+    setPromptIndex(0)
+    setStudentDraft('')
+    setPart2PrepRemaining(null)
+    setMode('student')
+    setTyped(first)
+    setTranscript([
+      { id: 'intro', speaker: 'Examiner', text: "Hello. Let’s begin your IELTS Speaking test." },
+      { id: `${Date.now()}-ai`, speaker: 'Examiner', text: first },
+    ])
+    void playTts(first)
+  }, [playTts, script])
+
+  const startRecording = useCallback(async () => {
+    if (recording || sttLoading || finished) return
+    setSttError(null)
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+      const recorder = new MediaRecorder(stream)
+      mediaRecorderRef.current = recorder
+      mediaChunksRef.current = []
+
+      recorder.ondataavailable = (e) => {
+        if (e.data && e.data.size) mediaChunksRef.current.push(e.data)
+      }
+
+      recorder.onstop = async () => {
+        stream.getTracks().forEach((t) => t.stop())
+        const blob = new Blob(mediaChunksRef.current, { type: recorder.mimeType || 'audio/webm' })
+        mediaChunksRef.current = []
+        try {
+          setSttLoading(true)
+          const base64 = await new Promise<string>((resolve, reject) => {
+            const reader = new FileReader()
+            reader.onload = () => {
+              const result = String(reader.result || '')
+              const idx = result.indexOf('base64,')
+              if (idx === -1) return reject(new Error('Invalid data url'))
+              resolve(result.slice(idx + 'base64,'.length))
+            }
+            reader.onerror = () => reject(new Error('Failed to read audio'))
+            reader.readAsDataURL(blob)
+          })
+          const res = await fetch(`${apiBaseUrl}/api/speaking/stt`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              audioBase64: base64,
+              mimeType: blob.type || 'audio/webm',
+              filename: 'speech.webm',
+            }),
+          })
+          if (!res.ok) {
+            const maybeJson = await res.text()
+            try {
+              const parsed = JSON.parse(maybeJson) as { error?: string; detail?: string }
+              throw new Error(parsed.detail || parsed.error || `Backend error ${res.status}`)
+            } catch {
+              throw new Error(maybeJson || `Backend error ${res.status}`)
+            }
+          }
+          const payload = (await res.json()) as { text?: string }
+          const text = (payload.text || '').trim()
+          if (!text) throw new Error('Empty transcript')
+          setStudentDraft((prev) => (prev ? `${prev} ${text}` : text))
+        } catch (e) {
+          const msg = e instanceof Error ? e.message : 'Unable to transcribe audio right now.'
+          setSttError(msg)
+        } finally {
+          setSttLoading(false)
+        }
+      }
+
+      recorder.start()
+      setRecording(true)
+    } catch {
+      setSttError('Microphone permission denied or unavailable.')
+    }
+  }, [apiBaseUrl, finished, recording, sttLoading])
+
+  const stopRecording = useCallback(() => {
+    const rec = mediaRecorderRef.current
+    if (!rec) return
+    if (rec.state === 'inactive') return
+    rec.stop()
+    setRecording(false)
+  }, [])
+
+  const studentSpeech = useMemo(
+    () =>
+      transcript
+        .filter((m) => m.speaker === 'You')
+        .map((m) => m.text)
+        .join(' '),
+    [transcript],
+  )
+
+  const shadowBand = useMemo(() => {
+    const lexical = clamp(5.8 + rareWords * 0.07, 5.8, 8.8)
+    const flow = clamp(5.5 + fluency / 35, 5.5, 8.8)
+    const pronunciation = clamp(5.7 + confidence * 2.1, 5.7, 8.8)
+    const avg = (grammarBand + lexical + flow + pronunciation) / 4
+    return Math.round(avg * 2) / 2
+  }, [confidence, fluency, grammarBand, rareWords])
+
+  const actionableFixes = useMemo(() => {
+    const fixes: string[] = []
+    const band5Words = extractBand5Words(studentSpeech)
+    if (band5Words.length) {
+      const mapped = band5Words
+        .slice(0, 3)
+        .map((w) => `${w} → ${BAND8_WORD_ALTERNATIVES[w]}`)
+        .join(', ')
+      fixes.push(`Replace lower-band words with stronger alternatives: ${mapped}.`)
+    }
+    fixes.push('Extend Part 2 answers with a clear timeline: opening, turning point, and reflection.')
+    fixes.push('Use one complex sentence per answer with contrast markers like "whereas" or "however".')
+    fixes.push('Improve pronunciation by stressing content words and pausing after idea groups.')
+    return fixes.slice(0, 3)
+  }, [studentSpeech])
+
+  const displayedBand = useMemo(() => evaluation?.shadowBand ?? shadowBand, [evaluation, shadowBand])
+
+  const displayedFixes = useMemo(
+    () => (evaluation?.actionableFixes?.length ? evaluation.actionableFixes : actionableFixes),
+    [actionableFixes, evaluation],
+  )
+
+  const onSubmitStudent = useCallback(async () => {
+    const clean = studentDraft.trim()
+    if (!started || finished || evaluating || !clean) return
+
+    const nextTranscript = [
+      ...transcript,
+      { id: `${Date.now()}-you`, speaker: 'You' as const, text: clean },
+    ]
+    setTranscript(nextTranscript)
+    setStudentDraft('')
+    setMode('ai')
+
+    const isPart2 = promptIndex === 2
+    if (isPart2) {
+      if (!part2Ready) {
+        setEvalError('Start the 1-minute preparation first, then submit your long turn.')
+        setMode('student')
+        return
+      }
+      setEvaluating(true)
+      setEvalError(null)
+      try {
+        const transcriptText = nextTranscript
+          .filter((m) => m.speaker === 'You')
+          .map((m) => m.text)
+          .join(' ')
+        const res = await fetch(`${apiBaseUrl}/api/speaking/evaluate`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ transcriptText, part2Topic }),
+        })
+        if (!res.ok) throw new Error(`Backend error ${res.status}`)
+        const payload = (await res.json()) as { shadowBand?: number; actionableFixes?: string[]; model?: string }
+        const fixes = Array.isArray(payload.actionableFixes) ? payload.actionableFixes : []
+        const band = typeof payload.shadowBand === 'number' ? payload.shadowBand : shadowBand
+        setEvaluation({ shadowBand: band, actionableFixes: fixes.slice(0, 3), model: payload.model })
+        setFinished(true)
+      } catch {
+        setEvalError('Unable to evaluate right now. Showing local feedback.')
+        setFinished(true)
+      } finally {
+        setEvaluating(false)
+      }
+      return
+    }
+
+    const nextIndex = Math.min(promptIndex + 1, script.length - 1)
+    if (nextIndex === promptIndex) return
+    setPromptIndex(nextIndex)
+    window.setTimeout(() => {
+      askExaminer(script[nextIndex] || '')
+    }, 420)
+  }, [apiBaseUrl, askExaminer, evaluating, finished, part2Ready, part2Topic, promptIndex, script, started, studentDraft, transcript, shadowBand])
+
+  const finishAndScore = useCallback(async () => {
+    if (!started || finished || evaluating) return
+    const transcriptText = transcript
+      .filter((m) => m.speaker === 'You')
+      .map((m) => m.text)
+      .join(' ')
+      .trim()
+    if (!transcriptText) {
+      setEvalError('Please answer at least one question before finishing.')
+      return
+    }
+
+    setEvaluating(true)
+    setEvalError(null)
+    try {
+      const res = await fetch(`${apiBaseUrl}/api/speaking/evaluate`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ transcriptText, part2Topic }),
+      })
+      if (!res.ok) throw new Error(`Backend error ${res.status}`)
+      const payload = (await res.json()) as {
+        shadowBand?: number
+        actionableFixes?: string[]
+        model?: string
+      }
+      const fixes = Array.isArray(payload.actionableFixes) ? payload.actionableFixes : []
+      const band = typeof payload.shadowBand === 'number' ? payload.shadowBand : shadowBand
+      setEvaluation({ shadowBand: band, actionableFixes: fixes.slice(0, 3), model: payload.model })
+      setFinished(true)
+    } catch {
+      setEvalError('Unable to evaluate right now. Showing local feedback.')
+      setFinished(true)
+    } finally {
+      setEvaluating(false)
+    }
+  }, [apiBaseUrl, evaluating, finished, part2Topic, shadowBand, started, transcript])
 
   useEffect(() => {
     if (finished) return
@@ -1970,54 +2443,6 @@ function AIVoiceLabPage({
     el.scrollTop = el.scrollHeight
   }, [transcript.length, typed])
 
-  useEffect(() => {
-    if (finished) return
-    let active = true
-    const current = script[scriptIndex % script.length]
-    queueMicrotask(() => {
-      setMode('ai')
-      setTyped('')
-    })
-
-    let i = 0
-    const typingId = window.setInterval(() => {
-      if (!active) return
-      i += 1
-      setTyped(current.slice(0, i))
-      if (i >= current.length) {
-        window.clearInterval(typingId)
-        window.setTimeout(() => {
-          if (!active) return
-          setTranscript((t) => [
-            ...t,
-            { id: `${Date.now()}-ai`, speaker: 'Examiner', text: current },
-          ])
-          setTyped('')
-          setMode('student')
-          window.setTimeout(() => {
-            if (!active) return
-            setTranscript((t) => [
-              ...t,
-              {
-                id: `${Date.now()}-you`,
-                speaker: 'You',
-                text:
-                  'I grew up in a calm neighborhood, and I think it shaped me to be curious and independent.',
-              },
-            ])
-            setMode('ai')
-            setScriptIndex((x) => x + 1)
-          }, 1350)
-        }, 520)
-      }
-    }, 26)
-
-    return () => {
-      active = false
-      window.clearInterval(typingId)
-    }
-  }, [finished, script, scriptIndex])
-
   return (
     <main className="lsShell">
       <div className="gaBg" aria-hidden="true">
@@ -2050,7 +2475,7 @@ function AIVoiceLabPage({
           </div>
 
           <div className="lsCenter">
-            <div className="lsTitle">IELTS Speaking Part 1</div>
+            <div className="lsTitle">{currentPartLabel}</div>
             <div className="lsTimer">
               <span className="lsMono">{formatTimer(countdown)}</span>
             </div>
@@ -2090,10 +2515,9 @@ function AIVoiceLabPage({
               {mode === 'ai' ? (
                 <>
                   Examiner: <span className="lsType">{typed}</span>
-                  <span className="lsCursor" aria-hidden="true" />
                 </>
               ) : (
-                <>Listening…</>
+              <>Your turn. Speak or type your answer.</>
               )}
             </div>
           </div>
@@ -2135,8 +2559,29 @@ function AIVoiceLabPage({
         <section className="lsTranscript" aria-label="Live script transcript">
           <div className="lsTranscriptTop">
             <div className="lsTranscriptTitle">Live Script</div>
-            <div className="lsTranscriptHint">Scrolls in real-time (demo)</div>
+            <div className="lsTranscriptHint">Scrolls in real-time</div>
           </div>
+          <div className="lsTranscriptTop">
+            <div className="lsTranscriptHint">Part 2 Topic: {part2Topic}</div>
+            {part2TopicSource ? (
+              <a href={part2TopicSource} target="_blank" rel="noreferrer" className="lsTranscriptHint">
+                Source
+              </a>
+            ) : null}
+          </div>
+          {topicError ? <div className="lsTranscriptHint">{topicError}</div> : null}
+          {exampleError ? <div className="lsTranscriptHint">{exampleError}</div> : null}
+          {band9Example ? (
+            <div className="lsTranscriptHint">
+              <div>Band 9 Example:</div>
+              <div>{band9Example}</div>
+              {band9Source ? (
+                <a href={band9Source} target="_blank" rel="noreferrer" className="lsTranscriptHint">
+                  Source
+                </a>
+              ) : null}
+            </div>
+          ) : null}
           <div className="lsTranscriptBody" ref={transcriptBodyRef}>
             {transcript.map((m) => (
               <div key={m.id} className={`lsLine ${m.speaker === 'You' ? 'you' : 'ai'}`}>
@@ -2144,19 +2589,93 @@ function AIVoiceLabPage({
                 <span className="lsLineText">{m.text}</span>
               </div>
             ))}
-            {typed && mode === 'ai' ? (
-              <div className="lsLine ai live">
-                <span className="lsLineSpeaker">Examiner:</span>
-                <span className="lsLineText">{typed}</span>
-              </div>
-            ) : null}
           </div>
         </section>
 
         <footer className="lsControls" aria-label="Control center">
+          {started && !finished && mode === 'student' ? (
+            <div className="lsAnswerPop" role="group" aria-label="Your answer">
+              <div className="lsHintTitle">{promptIndex === 2 ? 'Part 2 Long Turn (no interruption)' : 'Your Answer'}</div>
+              {backendStatus ? (
+                <div className="lsTranscriptHint">{backendStatus.message}</div>
+              ) : null}
+              {promptIndex === 2 ? (
+                <div className="lsAnswerRow">
+                  <button
+                    className="lsBtn"
+                    type="button"
+                    onClick={() => {
+                      setEvalError(null)
+                      setPart2PrepRemaining(60)
+                    }}
+                    disabled={part2PrepRemaining !== null && part2PrepRemaining > 0}
+                  >
+                    {part2PrepRemaining === null
+                      ? 'Start 1-min Prep'
+                      : part2PrepRemaining > 0
+                        ? `Preparing… ${part2PrepRemaining}s`
+                        : 'Prep Complete'}
+                  </button>
+                </div>
+              ) : null}
+              <div className="lsVoiceRow">
+                <input
+                  className="lsVoiceInput"
+                  value={voiceId}
+                  onChange={(e) => setVoiceId(e.target.value)}
+                  placeholder="ElevenLabs voiceId"
+                />
+                <button
+                  className={`lsBtn ${ttsEnabled ? 'active' : ''}`}
+                  type="button"
+                  onClick={() => {
+                    setTtsError(null)
+                    setTtsEnabled((v) => !v)
+                  }}
+                >
+                  {ttsEnabled ? 'AI Voice On' : 'AI Voice Off'}
+                </button>
+              </div>
+              {ttsError ? <div className="lsTranscriptHint">{ttsError}</div> : null}
+              {sttError ? <div className="lsTranscriptHint">{sttError}</div> : null}
+              <textarea
+                className="lsAnswerInput"
+                value={studentDraft}
+                onChange={(e) => setStudentDraft(e.target.value)}
+                rows={promptIndex === 2 ? 6 : 3}
+                placeholder={promptIndex === 2 ? 'Speak for up to 2 minutes. Type your long turn here…' : 'Type your answer…'}
+              />
+              <div className="lsAnswerRow">
+                <button
+                  className={`lsBtn ${recording ? 'active' : ''}`}
+                  type="button"
+                  onClick={() => {
+                    setSttError(null)
+                    if (recording) stopRecording()
+                    else startRecording()
+                  }}
+                  disabled={evaluating || sttLoading || (promptIndex === 2 && !part2Ready)}
+                >
+                  {recording ? 'Stop Recording' : sttLoading ? 'Transcribing…' : 'Record Answer'}
+                </button>
+                <button
+                  className="lsBtn"
+                  type="button"
+                  onClick={onSubmitStudent}
+                  disabled={!studentDraft.trim() || evaluating || (promptIndex === 2 && !part2Ready)}
+                >
+                  {promptIndex === 2 ? (evaluating ? 'Evaluating…' : 'Submit Long Turn') : 'Submit Answer'}
+                </button>
+                <button className="lsBtn" type="button" onClick={() => setStudentDraft('')}>
+                  Clear
+                </button>
+              </div>
+              {evalError ? <div className="lsTranscriptHint">{evalError}</div> : null}
+            </div>
+          ) : null}
           {hintOpen ? (
             <div className="lsHintPop" role="dialog" aria-label="Hint keywords">
-              <div className="lsHintTitle">Suggested keywords</div>
+              <div className="lsHintTitle">{EXAMINER_SYSTEM_PROMPT.split('\n')[0]}</div>
               <div className="lsHintChips">
                 {['structure', 'examples', 'time markers', 'feelings', 'contrast', 'detail'].map((k) => (
                   <span key={k} className="lsChip">
@@ -2177,11 +2696,30 @@ function AIVoiceLabPage({
           <button className="lsBtn danger" type="button" onClick={onBack}>
             End Session
           </button>
+          <button className="lsBtn" type="button" onClick={startSession} disabled={started}>
+            {started ? 'Session Started' : 'Start Session'}
+          </button>
           <button className="lsBtn" type="button" onClick={() => setHintOpen((v) => !v)}>
             Ask for Hint
           </button>
-          <button className="lsBtn" type="button" onClick={() => setFinished(true)}>
-            Finish
+          <button
+            className="lsBtn"
+            type="button"
+            onClick={onFindRecentPart2Topic}
+            disabled={topicLoading}
+          >
+            {topicLoading ? 'Finding Topic...' : 'Find Recent Part 2 Topic'}
+          </button>
+          <button
+            className="lsBtn"
+            type="button"
+            onClick={onFindBand9Example}
+            disabled={exampleLoading}
+          >
+            {exampleLoading ? 'Finding Example...' : 'Find Band 9 Transcript'}
+          </button>
+          <button className="lsBtn" type="button" onClick={finishAndScore} disabled={evaluating}>
+            {evaluating ? 'Scoring…' : 'Finish & Get Score'}
           </button>
         </footer>
 
@@ -2193,7 +2731,7 @@ function AIVoiceLabPage({
                 <div className="fbSpeech">
                   <div className="fbSpeechTitle">AI Coach</div>
                   <div className="fbSpeechText">
-                    Great job! You used some advanced words—try to speak a little slower next round to keep that B2 flow.
+                    That’s an interesting point. Shadow Band Score: {displayedBand.toFixed(1)}. I see strong effort under pressure.
                   </div>
                 </div>
               </div>
@@ -2217,6 +2755,12 @@ function AIVoiceLabPage({
                     <div className="fbCircleIn">{Math.round(clamp(rareWords / 20, 0.1, 1) * 100)}%</div>
                   </div>
                 </div>
+              </div>
+
+              <div className="fbSpeechText">
+                {displayedFixes.map((fix) => (
+                  <div key={fix}>{fix}</div>
+                ))}
               </div>
 
               <div className="fbActions">
@@ -2433,6 +2977,17 @@ function App() {
   const openLevelPicker = useCallback((skill: PracticeSkill) => {
     setLevelPickerSkill(skill)
   }, [])
+
+  const openSkillEntry = useCallback(
+    (skill: PracticeSkill) => {
+      if (skill === 'speaking') {
+        navigate('/student/speaking')
+        return
+      }
+      openLevelPicker(skill)
+    },
+    [navigate, openLevelPicker],
+  )
 
   const startSkillPractice = useCallback(
     (skill: PracticeSkill, level: CefrLevel) => {
@@ -2926,7 +3481,7 @@ function App() {
       const hubCards = [
         {
           id: 'speaking',
-          label: 'Voice Lab',
+          label: 'Speaking',
           subtitle: 'Speaking',
           color: 'speaking',
           progressLabel: 'Band 6.5 Progress',
@@ -2935,7 +3490,7 @@ function App() {
         },
         {
           id: 'listening',
-          label: 'Deep Listening',
+          label: 'Listening',
           subtitle: 'Listening',
           color: 'listening',
           progressLabel: 'Band 6.0 Progress',
@@ -2944,7 +3499,7 @@ function App() {
         },
         {
           id: 'writing',
-          label: 'Zen Writing',
+          label: 'Writing',
           subtitle: 'Writing',
           color: 'writing',
           progressLabel: 'Band 6.0 Progress',
@@ -2953,7 +3508,7 @@ function App() {
         },
         {
           id: 'reading',
-          label: 'Smart Reading',
+          label: 'Reading',
           subtitle: 'Reading',
           color: 'reading',
           progressLabel: 'Band 6.5 Progress',
@@ -3008,9 +3563,9 @@ function App() {
                     <button
                       className="sdNavBtn primary"
                       type="button"
-                      onClick={() => openLevelPicker('speaking')}
+                      onClick={() => openSkillEntry('speaking')}
                     >
-                      Voice Lab
+                      Speaking
                     </button>
                     <button className="sdNavBtn" type="button" onClick={() => navigate('/student/tutors')}>
                       Tutors
@@ -3163,7 +3718,7 @@ function App() {
                           () => setPoppedSkillId(null),
                           320,
                         )
-                        openLevelPicker(c.id)
+                        openSkillEntry(c.id)
                       }}
                     >
                       <div className="sdSkillTop">
@@ -3180,7 +3735,9 @@ function App() {
                               </span>
                             ) : null}
                           </div>
-                          <div className="sdSkillSub">{c.subtitle}</div>
+                          {c.subtitle && c.subtitle !== c.label ? (
+                            <div className="sdSkillSub">{c.subtitle}</div>
+                          ) : null}
                         </div>
                       </div>
 
