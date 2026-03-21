@@ -1,13 +1,26 @@
 :root {
-  --sans: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial,
+  --sans: ui-sans-serif, system-ui, -apple-system, 'SF Pro Text', 'Segoe UI', Roboto, Helvetica, Arial,
     'Apple Color Emoji', 'Segoe UI Emoji';
-  --heading: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial,
-    'Apple Color Emoji', 'Segoe UI Emoji';
+  --heading: ui-rounded, ui-sans-serif, system-ui, -apple-system, 'SF Pro Rounded', 'SF Pro Display', 'Segoe UI',
+    Roboto, Helvetica, Arial, 'Apple Color Emoji', 'Segoe UI Emoji';
   --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono',
     'Courier New', monospace;
 
-  font: 16px/150% var(--sans);
-  letter-spacing: 0.16px;
+  --a1: 45 212 191;
+  --a2: 56 189 248;
+  --a3: 162 88 255;
+  --a4: 34 197 94;
+  --danger: 248 113 113;
+  --warn: 253 224 71;
+  --text: 255 255 255;
+  --text-strong: 255 255 255;
+  --text-muted: 228 236 255;
+  --text-subtle: 199 210 255;
+  --text-accent: 56 189 248;
+  --text-accent2: 45 212 191;
+
+  font: 16px/152% var(--sans);
+  letter-spacing: 0.12px;
   color-scheme: dark;
   font-synthesis: none;
   text-rendering: optimizeLegibility;
@@ -22,9 +35,42 @@
 body {
   margin: 0;
   background: #090a12;
-  color: rgba(255, 255, 255, 0.9);
+  color: rgb(var(--text) / 0.9);
 }
 
 * {
   box-sizing: border-box;
+}
+
+::selection {
+  background: rgb(var(--a2) / 0.28);
+  color: rgba(255, 255, 255, 0.95);
+}
+
+button {
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+
+input,
+textarea,
+select {
+  font: inherit;
+  color: inherit;
+}
+
+a {
+  color: inherit;
+  text-decoration-color: rgb(var(--a2) / 0.55);
+  text-underline-offset: 3px;
+}
+
+a:hover {
+  text-decoration-color: rgb(var(--a2) / 0.9);
+}
+
+:where(a, button, input, textarea, select, [tabindex]:not([tabindex='-1'])):focus-visible {
+  outline: 2px solid rgb(var(--a1) / 0.85);
+  outline-offset: 3px;
 }

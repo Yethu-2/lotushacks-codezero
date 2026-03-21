@@ -869,6 +869,29 @@ async function openRouterJson(openRouterKey, model, systemPrompt, userPrompt) {
   return content ? JSON.parse(content) : null
 }
 
+async function openRouterVisionJson(openRouterKey, model, systemPrompt, imageUrl, userText) {
+  const payload = await postJson(
+    'https://openrouter.ai/api/v1/chat/completions',
+    {
+      model,
+      messages: [
+        ...(systemPrompt ? [{ role: 'system', content: systemPrompt }] : []),
+        {
+          role: 'user',
+          content: [
+            { type: 'text', text: String(userText || '').trim() },
+            { type: 'image_url', image_url: { url: String(imageUrl || '').trim() } },
+          ],
+        },
+      ],
+      response_format: { type: 'json_object' },
+    },
+    { Authorization: `Bearer ${openRouterKey}` },
+  )
+  const content = String(payload?.choices?.[0]?.message?.content || '').trim()
+  return content ? JSON.parse(content) : null
+}
+
 async function exaGatherSources(exaKey, query, numResults = 6) {
   if (!exaKey) return []
   const { results } = await exaSearchWithContents(exaKey, {
@@ -1211,6 +1234,176 @@ app.post('/api/practice/mcq/grade', async (req, res) => {
       explanation: q.explanation || null,
     })),
   })
+})
+
+app.post('/api/quests/vocab', async (req, res) => {
+  const openRouterKey = String(process.env.OPENROUTER_API_KEY || '').trim()
+  const model = String(process.env.OPENROUTER_MODEL || 'openai/gpt-4o-mini').trim()
+  const topicRaw = String(req.body?.topic || '').trim()
+  const count = clampNumber(req.body?.count || 12, 6, 20)
+  const today = new Date().toISOString().slice(0, 10)
+
+  const fallbackTopics = [
+    'Environment',
+    'Education',
+    'Technology',
+    'Health',
+    'Travel',
+    'Work',
+    'Culture',
+    'Food',
+    'Sports',
+    'City Life',
+  ]
+  const topicFromFallback = () => {
+    let h = 2166136261
+    for (let i = 0; i < today.length; i += 1) {
+      h ^= today.charCodeAt(i)
+      h = Math.imul(h, 16777619)
+    }
+    const idx = (h >>> 0) % fallbackTopics.length
+    return fallbackTopics[idx]
+  }
+
+  const useDaily = !topicRaw || topicRaw.toLowerCase() === 'daily'
+  const topic = useDaily ? topicFromFallback() : topicRaw
+
+  if (!openRouterKey) {
+    const base = [
+      { word: 'sustainable', pos: 'adj', meaning: 'able to continue without harming resources', example: 'Sustainable transport reduces pollution.' },
+      { word: 'emissions', pos: 'n', meaning: 'gases released into the air', example: 'Car emissions contribute to climate change.' },
+      { word: 'conserve', pos: 'v', meaning: 'to protect from loss or harm', example: 'We should conserve water during droughts.' },
+      { word: 'renewable', pos: 'adj', meaning: 'able to be replaced naturally', example: 'Renewable energy is becoming cheaper.' },
+      { word: 'habitat', pos: 'n', meaning: 'natural home of animals and plants', example: 'Deforestation destroys wildlife habitat.' },
+      { word: 'recycle', pos: 'v', meaning: 'to reuse materials instead of throwing them away', example: 'Many cities encourage people to recycle plastics.' },
+      { word: 'efficient', pos: 'adj', meaning: 'working well without wasting time or resources', example: 'Efficient appliances save electricity.' },
+      { word: 'congestion', pos: 'n', meaning: 'overcrowding, especially on roads', example: 'Congestion causes delays and stress.' },
+      { word: 'community', pos: 'n', meaning: 'people living in the same area', example: 'A strong community supports local businesses.' },
+      { word: 'initiative', pos: 'n', meaning: 'a new plan or action to solve a problem', example: 'The school launched a reading initiative.' },
+      { word: 'innovation', pos: 'n', meaning: 'a new idea or method', example: 'Innovation can improve healthcare outcomes.' },
+      { word: 'well-being', pos: 'n', meaning: 'health and happiness', example: 'Exercise improves mental well-being.' },
+      { word: 'accessible', pos: 'adj', meaning: 'easy to reach or use', example: 'Online courses make education more accessible.' },
+      { word: 'reliable', pos: 'adj', meaning: 'can be trusted to work well', example: 'Reliable public transport helps commuters.' },
+      { word: 'beneficial', pos: 'adj', meaning: 'helpful; producing good results', example: 'Regular practice is beneficial for language learners.' },
+      { word: 'challenge', pos: 'n', meaning: 'a difficult task or situation', example: 'Time management is a common challenge for students.' },
+      { word: 'balance', pos: 'n', meaning: 'a healthy mix of different activities', example: 'A balance of study and rest improves performance.' },
+      { word: 'prioritize', pos: 'v', meaning: 'to decide what is most important', example: 'You should prioritize tasks before an exam.' },
+      { word: 'analyze', pos: 'v', meaning: 'to examine carefully', example: 'Analyze your mistakes to avoid repeating them.' },
+      { word: 'practice', pos: 'n', meaning: 'regular training to improve a skill', example: 'Daily practice builds confidence.' },
+    ]
+    res.json({
+      topic,
+      words: base.slice(0, count),
+      model: 'local',
+    })
+    return
+  }
+
+  try {
+    const obj = await openRouterJson(
+      openRouterKey,
+      model,
+      'You create IELTS vocabulary lists. Return JSON with keys: topic (string), words (array). Each word item: word, pos, meaning, example. Keep meaning short. Example must be one sentence.',
+      useDaily
+        ? `Pick a fresh IELTS vocabulary topic for today (${today}). Then return exactly ${count} items.`
+        : `Topic: ${topic}\nCount: ${count}\nReturn exactly ${count} items.`,
+    )
+    const words = Array.isArray(obj?.words) ? obj.words : []
+    const actualTopic = String(obj?.topic || topic).trim() || topic
+    res.json({ topic: actualTopic, words: words.slice(0, count), model: 'openrouter' })
+  } catch (error) {
+    res.status(502).json({ error: 'Failed to generate vocab', detail: String(error) })
+  }
+})
+
+app.post('/api/quests/daily-topics', async (req, res) => {
+  const openRouterKey = String(process.env.OPENROUTER_API_KEY || '').trim()
+  const model = String(process.env.OPENROUTER_MODEL || 'openai/gpt-4o-mini').trim()
+  const today = String(req.body?.date || new Date().toISOString().slice(0, 10)).trim()
+
+  const fallbackTopics = [
+    'Environment',
+    'Education',
+    'Technology',
+    'Health',
+    'Travel',
+    'Work',
+    'Culture',
+    'Food',
+    'Sports',
+    'City Life',
+  ]
+  let h = 2166136261
+  for (let i = 0; i < today.length; i += 1) {
+    h ^= today.charCodeAt(i)
+    h = Math.imul(h, 16777619)
+  }
+  const vocabTopic = fallbackTopics[(h >>> 0) % fallbackTopics.length]
+  const flashcardsTopic = fallbackTopics[((h >>> 0) + 3) % fallbackTopics.length]
+
+  if (!openRouterKey) {
+    res.json({ date: today, vocabTopic, flashcardsTopic, model: 'local' })
+    return
+  }
+
+  try {
+    const obj = await openRouterJson(
+      openRouterKey,
+      model,
+      'Return JSON with keys: vocabTopic (string), flashcardsTopic (string). Topics must be IELTS-friendly and not identical.',
+      `Generate daily topics for ${today}.`,
+    )
+    const vt = String(obj?.vocabTopic || vocabTopic).trim() || vocabTopic
+    const ft = String(obj?.flashcardsTopic || flashcardsTopic).trim() || flashcardsTopic
+    res.json({ date: today, vocabTopic: vt, flashcardsTopic: ft, model: 'openrouter' })
+  } catch (error) {
+    res.status(502).json({ error: 'Failed to generate daily topics', detail: String(error) })
+  }
+})
+
+app.post('/api/quests/daily-photo/building', async (req, res) => {
+  const openRouterKey = String(process.env.OPENROUTER_API_KEY || '').trim()
+  const model = String(process.env.OPENROUTER_MODEL || 'openai/gpt-4o-mini').trim()
+  const imageUrl = String(req.body?.imageUrl || '').trim()
+
+  if (!imageUrl) {
+    res.status(400).json({ error: 'imageUrl is required' })
+    return
+  }
+
+  if (!openRouterKey) {
+    res.json({
+      cueCard:
+        'Describe a building you find interesting.\nYou should say:\n- what the building is\n- where it is\n- what it looks like\n- and explain why it is interesting to you.',
+      extractedText: '',
+      labels: ['building'],
+      model: 'local',
+    })
+    return
+  }
+
+  try {
+    const obj = await openRouterVisionJson(
+      openRouterKey,
+      model,
+      'You are helping IELTS Speaking Part 2 practice. Analyze the image and output JSON with keys: cueCard (string), extractedText (string), labels (array of short strings). cueCard must be an IELTS Part 2 cue card about a building, using details from the image when possible.',
+      imageUrl,
+      'Create an IELTS Part 2 cue card about a building based on this photo.',
+    )
+    const cueCard = String(obj?.cueCard || '').trim()
+    const extractedText = String(obj?.extractedText || '').trim()
+    const labels = Array.isArray(obj?.labels) ? obj.labels.map((x) => String(x).trim()).filter(Boolean).slice(0, 8) : []
+    res.json({
+      cueCard:
+        cueCard ||
+        'Describe a building you find interesting.\nYou should say:\n- what the building is\n- where it is\n- what it looks like\n- and explain why it is interesting to you.',
+      extractedText,
+      labels: labels.length ? labels : ['building'],
+      model: 'openrouter',
+    })
+  } catch (error) {
+    res.status(502).json({ error: 'Failed to analyze image', detail: String(error) })
+  }
 })
 
 app.post('/api/agora/token', (req, res) => {
