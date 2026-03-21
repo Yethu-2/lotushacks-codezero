@@ -1361,6 +1361,113 @@ app.post('/api/quests/daily-topics', async (req, res) => {
   }
 })
 
+app.post('/api/study-plan/generate', async (req, res) => {
+  const openRouterKey = String(process.env.OPENROUTER_API_KEY || '').trim()
+  const model = String(process.env.OPENROUTER_MODEL || 'openai/gpt-4o-mini').trim()
+  const examDate = String(req.body?.examDate || '').trim()
+
+  const parseIsoDate = (s) => {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(s || '').trim())
+    if (!m) return null
+    const y = Number(m[1])
+    const mo = Number(m[2])
+    const d = Number(m[3])
+    const dt = new Date(Date.UTC(y, mo - 1, d))
+    return Number.isFinite(dt.getTime()) ? dt : null
+  }
+
+  const toIsoDate = (dt) => {
+    const y = dt.getUTCFullYear()
+    const m = String(dt.getUTCMonth() + 1).padStart(2, '0')
+    const d = String(dt.getUTCDate()).padStart(2, '0')
+    return `${y}-${m}-${d}`
+  }
+
+  const addDays = (dt, days) => new Date(dt.getTime() + days * 86400000)
+
+  const exam = parseIsoDate(examDate)
+  if (!exam) {
+    res.status(400).json({ error: 'examDate must be YYYY-MM-DD' })
+    return
+  }
+
+  const today = new Date()
+  const utcToday = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate()))
+  const diffDays = Math.max(0, Math.round((exam.getTime() - utcToday.getTime()) / 86400000))
+  const totalDays = Math.max(7, Math.min(45, diffDays + 1))
+
+  const normalizeSkill = (s) => {
+    const v = String(s || '').toLowerCase()
+    if (v.includes('speak')) return 'Speaking'
+    if (v.includes('listen')) return 'Listening'
+    if (v.includes('write')) return 'Writing'
+    return 'Reading'
+  }
+
+  const localObjectives = [
+    { skill: 'Speaking', obj: 'Part 2: 60s prep + 2 min talk. Record and self-correct 3 errors.', eta: 25 },
+    { skill: 'Listening', obj: 'Listen once for gist, once for details. Answer 8 MCQs.', eta: 30 },
+    { skill: 'Reading', obj: 'Skim for structure, scan for answers. Do 10 MCQs.', eta: 30 },
+    { skill: 'Writing', obj: 'Write a Task 2 intro + 2 body paragraphs. Improve cohesion.', eta: 35 },
+  ]
+
+  if (!openRouterKey) {
+    const items = Array.from({ length: totalDays }).map((_, i) => {
+      const date = addDays(utcToday, i)
+      const pick = localObjectives[i % localObjectives.length]
+      const status = i === 0 ? 'today' : i <= 6 ? 'planned' : 'locked'
+      return {
+        id: `day-${i + 1}`,
+        dayIndex: i + 1,
+        isoDate: toIsoDate(date),
+        label: `Day ${i + 1}`,
+        status,
+        skillFocus: pick.skill,
+        objective: pick.obj,
+        etaMinutes: pick.eta,
+        progress: status === 'locked' ? 0 : 0.12 + ((i * 13) % 70) / 100,
+      }
+    })
+    res.json({ items, model: 'local' })
+    return
+  }
+
+  try {
+    const obj = await openRouterJson(
+      openRouterKey,
+      model,
+      'You generate IELTS study plans. Return JSON with key: days (array). Each day item: skillFocus (Speaking/Reading/Listening/Writing), objective (short sentence), etaMinutes (number 15-60), milestone (optional short string). Make objectives realistic and actionable.',
+      `Create a ${totalDays}-day IELTS plan from today until exam date ${examDate}.`,
+    )
+    const days = Array.isArray(obj?.days) ? obj.days : []
+    const items = Array.from({ length: totalDays }).map((_, i) => {
+      const date = addDays(utcToday, i)
+      const d = days[i] || {}
+      const skillFocus = normalizeSkill(d.skillFocus)
+      const eta = Number(d.etaMinutes)
+      const etaMinutes = Number.isFinite(eta) ? Math.max(15, Math.min(60, Math.round(eta))) : 30
+      const objective = String(d.objective || '').trim() || localObjectives[i % localObjectives.length].obj
+      const milestone = String(d.milestone || '').trim() || undefined
+      const status = i === 0 ? 'today' : i <= 6 ? 'planned' : 'locked'
+      return {
+        id: `day-${i + 1}`,
+        dayIndex: i + 1,
+        isoDate: toIsoDate(date),
+        label: `Day ${i + 1}`,
+        status,
+        skillFocus,
+        objective,
+        etaMinutes,
+        progress: status === 'locked' ? 0 : 0.16 + ((i * 17) % 62) / 100,
+        milestone,
+      }
+    })
+    res.json({ items, model: 'openrouter' })
+  } catch (error) {
+    res.status(502).json({ error: 'Failed to generate study plan', detail: String(error) })
+  }
+})
+
 app.post('/api/quests/daily-photo/building', async (req, res) => {
   const openRouterKey = String(process.env.OPENROUTER_API_KEY || '').trim()
   const model = String(process.env.OPENROUTER_MODEL || 'openai/gpt-4o-mini').trim()

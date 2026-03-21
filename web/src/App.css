@@ -2470,6 +2470,9 @@
 }
 
 .sdTile {
+  appearance: none;
+  width: 100%;
+  text-align: left;
   border-radius: 22px;
   border: 1px solid rgba(255, 255, 255, 0.12);
   background: rgba(255, 255, 255, 0.05);
@@ -2484,6 +2487,11 @@
     transform 160ms ease,
     border-color 160ms ease,
     opacity 160ms ease;
+  cursor: pointer;
+}
+
+.sdTile:disabled {
+  cursor: not-allowed;
 }
 
 .sdTile.current {

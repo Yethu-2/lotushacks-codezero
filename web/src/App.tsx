@@ -27,6 +27,7 @@ type StudyPlanItem = {
 }
 
 const EXAM_DATE_STORAGE_KEY = 'ielts_exam_date_v1'
+const STUDY_PLAN_STORAGE_KEY_PREFIX = 'ielts_study_plan_v1_'
 
 declare global {
   interface Window {
@@ -6080,6 +6081,10 @@ function App() {
   const navigate = useCallback((path: string) => {
     window.location.hash = path
   }, [])
+  const apiBaseUrl = useMemo(
+    () => String(import.meta.env.VITE_API_BASE_URL || 'http://localhost:8787').trim().replace(/\/+$/, ''),
+    [],
+  )
   const [matchmakingOpen, setMatchmakingOpen] = useState(false)
   const [matchmakingRect, setMatchmakingRect] = useState<{
     left: number
@@ -6909,6 +6914,12 @@ function App() {
   const [syncProgress, setSyncProgress] = useState(0)
   const [syncNonce, setSyncNonce] = useState(0)
   const syncIntervalRef = useRef<number | null>(null)
+  const examDateWriteTimerRef = useRef<number | null>(null)
+  const [syncedStudyPlan, setSyncedStudyPlan] = useState<StudyPlanItem[] | null>(null)
+  const studyPlanStorageKey = useMemo(
+    () => (currentUserId && looksLikeUuid(currentUserId) ? `${STUDY_PLAN_STORAGE_KEY_PREFIX}${currentUserId}` : null),
+    [currentUserId],
+  )
 
   useEffect(() => {
     if (!user) return
@@ -7073,35 +7084,113 @@ function App() {
     localStorage.setItem(EXAM_DATE_STORAGE_KEY, examDate)
   }, [examDate])
 
+  useEffect(() => {
+    if (!user) return
+    if (user.role !== 'student') return
+    if (!supabaseConfigured) return
+    if (!currentUserId || !looksLikeUuid(currentUserId)) return
+    let active = true
+    void (async () => {
+      try {
+        const { data, error } = await supabase.from('profiles').select('exam_date').eq('id', currentUserId).maybeSingle()
+        if (!active) return
+        if (error) throw error
+        const exam = String((data as { exam_date?: unknown } | null)?.exam_date || '').trim()
+        if (exam && parseIsoDate(exam)) setExamDate(exam)
+      } catch {
+        // ignore
+      }
+    })()
+    return () => {
+      active = false
+    }
+  }, [currentUserId, user])
+
+  useEffect(() => {
+    if (!user) return
+    if (user.role !== 'student') return
+    if (!supabaseConfigured) return
+    if (!currentUserId || !looksLikeUuid(currentUserId)) return
+    if (!parseIsoDate(examDate)) return
+    if (examDateWriteTimerRef.current) window.clearTimeout(examDateWriteTimerRef.current)
+    examDateWriteTimerRef.current = window.setTimeout(() => {
+      void supabase.from('profiles').upsert({ id: currentUserId, exam_date: examDate }, { onConflict: 'id' })
+    }, 650)
+    return () => {
+      if (examDateWriteTimerRef.current) window.clearTimeout(examDateWriteTimerRef.current)
+    }
+  }, [currentUserId, examDate, user])
+
+  useEffect(() => {
+    if (!studyPlanStorageKey) {
+      setSyncedStudyPlan(null)
+      return
+    }
+    const raw = localStorage.getItem(studyPlanStorageKey)
+    if (!raw) {
+      setSyncedStudyPlan(null)
+      return
+    }
+    try {
+      const parsed = JSON.parse(raw) as { examDate?: unknown; items?: unknown }
+      const storedExam = String(parsed.examDate || '').trim()
+      if (storedExam !== examDate) {
+        setSyncedStudyPlan(null)
+        return
+      }
+      const items = Array.isArray(parsed.items) ? (parsed.items as StudyPlanItem[]) : null
+      setSyncedStudyPlan(items && items.length ? items : null)
+    } catch {
+      setSyncedStudyPlan(null)
+    }
+  }, [examDate, studyPlanStorageKey])
+
   const planSeed = useMemo(() => {
     const seed = (parseIsoDate(examDate)?.getDate() ?? 1) % 7
     return seed + syncNonce * 2
   }, [examDate, syncNonce])
 
-  const studyPlan = useMemo(() => generateStudyPlan(examDate, planSeed), [examDate, planSeed])
+  const studyPlan = useMemo(() => syncedStudyPlan ?? generateStudyPlan(examDate, planSeed), [examDate, planSeed, syncedStudyPlan])
 
   const onSyncPlan = useCallback(() => {
     if (syncingPlan) return
     setSyncingPlan(true)
-    setSyncProgress(0)
+    setSyncProgress(15)
     showToast('Syncing with AI…')
     if (syncIntervalRef.current) window.clearInterval(syncIntervalRef.current)
-    const parsed = parseIsoDate(examDate)
-    const seed = ((parsed?.getMonth() ?? 0) + (parsed?.getDate() ?? 0)) % 9
-    syncIntervalRef.current = window.setInterval(() => {
-      setSyncProgress((p) => {
-        const next = clamp(p + 9, 0, 100)
-        if (next >= 100) {
-          if (syncIntervalRef.current) window.clearInterval(syncIntervalRef.current)
-          syncIntervalRef.current = null
-          setSyncNonce((n) => n + (seed % 2 ? 2 : 1))
-          setSyncingPlan(false)
-          showToast('Plan updated.')
+    syncIntervalRef.current = null
+    const storageKey = studyPlanStorageKey
+    void (async () => {
+      try {
+        setSyncProgress(35)
+        const res = await fetch(`${apiBaseUrl}/api/study-plan/generate`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ examDate }),
+        })
+        setSyncProgress(70)
+        if (!res.ok) throw new Error(`Plan error ${res.status}`)
+        const payload = (await res.json()) as { items?: unknown }
+        const items = Array.isArray(payload.items) ? (payload.items as StudyPlanItem[]) : null
+        if (!items || !items.length) throw new Error('Empty plan response')
+        setSyncedStudyPlan(items)
+        if (storageKey) {
+          localStorage.setItem(storageKey, JSON.stringify({ examDate, items, updatedAt: new Date().toISOString() }))
         }
-        return next
-      })
-    }, 120)
-  }, [examDate, showToast, syncingPlan])
+        setSyncProgress(100)
+        showToast('Plan updated.')
+      } catch {
+        setSyncNonce((n) => n + 1)
+        setSyncProgress(100)
+        showToast('Using local plan.')
+      } finally {
+        window.setTimeout(() => {
+          setSyncingPlan(false)
+          setSyncProgress(0)
+        }, 180)
+      }
+    })()
+  }, [apiBaseUrl, examDate, showToast, syncingPlan, studyPlanStorageKey])
 
   useEffect(() => {
     if (user) return
@@ -7864,7 +7953,27 @@ function App() {
                             ) : null}
                           </div>
 
-                          <article className={`sdTile ${isToday ? 'current' : ''} ${d.status === 'locked' ? 'locked' : ''}`}>
+                          <button
+                            type="button"
+                            className={`sdTile ${isToday ? 'current' : ''} ${d.status === 'locked' ? 'locked' : ''}`}
+                            disabled={d.status === 'locked'}
+                            onClick={() => {
+                              const focus = String(d.skillFocus || '').toLowerCase()
+                              if (focus.includes('speaking')) {
+                                navigate('/student/speaking')
+                                return
+                              }
+                              if (focus.includes('listening')) {
+                                navigate('/student/practice/listening')
+                                return
+                              }
+                              if (focus.includes('writing')) {
+                                navigate('/student/practice/writing')
+                                return
+                              }
+                              navigate('/student/practice/reading')
+                            }}
+                          >
                             <div className="sdTileTop">
                               <div className="sdTileDate">
                                 <div className="sdTileLabel">{d.label}</div>
@@ -7892,7 +8001,7 @@ function App() {
                                 <span className="sdMono">{Math.round(d.progress * 100)}%</span>
                               </div>
                             </div>
-                          </article>
+                          </button>
                         </div>
                       )
                     })}
