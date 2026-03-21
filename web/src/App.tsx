@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import type { IAgoraRTCClient, IAgoraRTCRemoteUser, ILocalAudioTrack, ILocalVideoTrack } from 'agora-rtc-sdk-ng'
 import './App.css'
 
 type AuthMode = 'signin' | 'signup'
@@ -312,22 +313,7 @@ const BAND8_WORD_ALTERNATIVES: Record<string, string> = {
   big: 'profound',
 }
 
-const EXAMINER_SYSTEM_PROMPT = `Role: You are an expert IELTS Speaking Examiner with 20 years of experience. Your goal is to conduct a realistic, high-pressure yet supportive speaking practice session.
-
-Core Instruction:
-- Topic Retrieval: Use exa_search to find a Recent IELTS Speaking Part 2 Topic from 2024–2026.
-- Evaluation: Monitor fluency, lexical resource, grammatical range, and pronunciation.
-- Feedback Loop: After the student speaks, provide a Shadow Band Score and three Actionable Fixes.
-
-Interaction Style (For ElevenLabs Optimization):
-- Human-Like Pacing: Use natural fillers such as "I see," "That’s an interesting point," and "Moving on..."
-- Vocal Cues: If the student does well, be encouraging. If they hesitate, provide a gentle prompt.
-
-Constraints:
-- Do not interrupt the student during the Part 2 long turn.
-- If the student uses Band 5 words like "good", "bad", or "big", suggest Band 8 alternatives such as "exemplary", "detrimental", and "profound".
-- If the student asks for a high-scoring example, use Exa to find a Band 9 speaking transcript for the topic.
-`
+const EXAMINER_HINT_TITLE = 'Hint keywords'
 
 function formatTimer(seconds: number) {
   const s = Math.max(0, Math.floor(seconds))
@@ -457,13 +443,136 @@ function PracticePage({
   const [seconds, setSeconds] = useState(0)
   const [hintOpen, setHintOpen] = useState(false)
   const [finished, setFinished] = useState(false)
-  const [readingAnswers, setReadingAnswers] = useState<{ q1?: 'A' | 'B' | 'C'; q2?: 'A' | 'B' | 'C' }>({})
+  const apiBaseUrl = useMemo(
+    () => (import.meta.env.VITE_API_BASE_URL as string | undefined)?.trim() || 'http://localhost:8787',
+    [],
+  )
+
+  type McqKey = 'A' | 'B' | 'C' | 'D'
+  type McqQuestion = {
+    id: string
+    question: string
+    options: Record<McqKey, string>
+    answer: McqKey
+    explanation?: string
+  }
+
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [useWebSources, setUseWebSources] = useState(true)
+
+  const [readingSet, setReadingSet] = useState<{ passage: string; questions: McqQuestion[] } | null>(null)
+  const [listeningSet, setListeningSet] = useState<{ script: string; questions: McqQuestion[] } | null>(null)
+  const [writingTask, setWritingTask] = useState<{ taskType: 'task1' | 'task2'; prompt: string } | null>(null)
+
+  const [mcqAnswers, setMcqAnswers] = useState<Record<string, McqKey | undefined>>({})
+  const [essayDraft, setEssayDraft] = useState('')
+
+  const [audioLoading, setAudioLoading] = useState(false)
+  const [audioError, setAudioError] = useState<string | null>(null)
+
+  const [result, setResult] = useState<
+    | null
+    | {
+        band?: number
+        percent?: number
+        correct?: number
+        total?: number
+        feedback: string
+        actionableFixes?: string[]
+        review?: Array<{ id: string; answer: McqKey; explanation?: string | null }>
+      }
+  >(null)
 
   useEffect(() => {
     if (finished) return
     const id = window.setInterval(() => setSeconds((s) => s + 1), 1000)
     return () => window.clearInterval(id)
   }, [finished])
+
+  useEffect(() => {
+    setSeconds(0)
+    setHintOpen(false)
+    setFinished(false)
+    setError(null)
+    setResult(null)
+    setMcqAnswers({})
+    setEssayDraft('')
+    setAudioError(null)
+
+    const run = async () => {
+      if (skill === 'reading') {
+        setLoading(true)
+        try {
+          const res = await fetch(`${apiBaseUrl}/api/practice/reading/generate`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              level,
+              questionCount: 6,
+              useExa: useWebSources,
+              passageMode: 'ai',
+            }),
+          })
+          if (!res.ok) throw new Error(`Backend error ${res.status}`)
+          const payload = (await res.json()) as { passage?: string; questions?: McqQuestion[] }
+          if (!payload?.passage || !Array.isArray(payload?.questions)) throw new Error('Invalid reading set')
+          setReadingSet({ passage: payload.passage, questions: payload.questions })
+          setListeningSet(null)
+          setWritingTask(null)
+        } catch (e) {
+          const msg = e instanceof Error ? e.message : 'Unable to load reading practice.'
+          setError(msg)
+        } finally {
+          setLoading(false)
+        }
+      } else if (skill === 'listening') {
+        setLoading(true)
+        try {
+          const res = await fetch(`${apiBaseUrl}/api/practice/listening/generate`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ level, questionCount: 6, useExa: useWebSources }),
+          })
+          if (!res.ok) throw new Error(`Backend error ${res.status}`)
+          const payload = (await res.json()) as { script?: string; questions?: McqQuestion[] }
+          if (!payload?.script || !Array.isArray(payload?.questions)) throw new Error('Invalid listening set')
+          setListeningSet({ script: payload.script, questions: payload.questions })
+          setReadingSet(null)
+          setWritingTask(null)
+        } catch (e) {
+          const msg = e instanceof Error ? e.message : 'Unable to load listening practice.'
+          setError(msg)
+        } finally {
+          setLoading(false)
+        }
+      } else if (skill === 'writing') {
+        setLoading(true)
+        try {
+          const res = await fetch(`${apiBaseUrl}/api/practice/writing/generate`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ taskType: 'task2', useExa: useWebSources }),
+          })
+          if (!res.ok) throw new Error(`Backend error ${res.status}`)
+          const payload = (await res.json()) as { taskType?: 'task1' | 'task2'; prompt?: string }
+          const taskType = payload.taskType === 'task1' ? 'task1' : 'task2'
+          const prompt = String(payload.prompt || '').trim()
+          if (!prompt) throw new Error('Invalid writing prompt')
+          setWritingTask({ taskType, prompt })
+          setReadingSet(null)
+          setListeningSet(null)
+        } catch (e) {
+          const msg = e instanceof Error ? e.message : 'Unable to load writing practice.'
+          setError(msg)
+        } finally {
+          setLoading(false)
+        }
+      }
+    }
+
+    void run()
+  }, [apiBaseUrl, level, skill, useWebSources])
 
   const title =
     skill === 'speaking'
@@ -475,39 +584,157 @@ function PracticePage({
           : 'Reading'
 
   const metrics = useMemo(() => {
-    const speed = clamp(1 - seconds / 180, 0.1, 1)
-    const baseAccuracy = 0.72
     const accuracy =
-      skill === 'reading'
-        ? (() => {
-            const correct1 = readingAnswers.q1 === 'B' ? 1 : 0
-            const correct2 = readingAnswers.q2 === 'A' ? 1 : 0
-            const answered = (readingAnswers.q1 ? 1 : 0) + (readingAnswers.q2 ? 1 : 0)
-            if (answered === 0) return 0.55
-            return clamp((correct1 + correct2) / 2, 0.15, 1)
-          })()
-        : baseAccuracy
+      typeof result?.percent === 'number'
+        ? clamp(result.percent / 100, 0.05, 1)
+        : typeof result?.band === 'number'
+          ? clamp(result.band / 9, 0.05, 1)
+          : 0.6
+    const speed = clamp(1 - seconds / 900, 0.1, 1)
     const vocabulary = clamp(0.62 + (level === 'C2' ? 0.25 : level === 'C1' ? 0.15 : level === 'B2' ? 0.08 : 0), 0.2, 1)
-    return {
-      accuracy,
-      speed,
-      vocabulary,
-    }
-  }, [level, readingAnswers.q1, readingAnswers.q2, seconds, skill])
+    return { accuracy, speed, vocabulary }
+  }, [level, result?.band, result?.percent, seconds])
 
-  const feedback = useMemo(() => {
-    const levelHint =
-      level === 'B2'
-        ? 'B2 flow'
-        : level === 'C1'
-          ? 'C1 clarity'
-          : level === 'C2'
-            ? 'C2 precision'
-            : level === 'B1'
-              ? 'B1 consistency'
-              : 'A-level confidence'
-    return `Great job! You used some advanced words, but try to speak a bit slower in the next round to hit that ${levelHint}.`
-  }, [level])
+  const feedback = useMemo(() => result?.feedback || 'Finish the practice to get AI feedback and a band estimate.', [result?.feedback])
+
+  const playListeningAudio = useCallback(async () => {
+    if (!listeningSet?.script || audioLoading) return
+    setAudioLoading(true)
+    setAudioError(null)
+    try {
+      const res = await fetch(`${apiBaseUrl}/api/speaking/tts`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text: listeningSet.script, modelId: 'eleven_multilingual_v2' }),
+      })
+      if (!res.ok) {
+        const text = await res.text()
+        throw new Error(text || `Backend error ${res.status}`)
+      }
+      const payload = (await res.json()) as { audioBase64?: string; mimeType?: string }
+      const audioBase64 = payload.audioBase64 || ''
+      if (!audioBase64) throw new Error('No audio returned')
+      const binary = window.atob(audioBase64)
+      const bytes = new Uint8Array(binary.length)
+      for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i)
+      const blob = new Blob([bytes], { type: payload.mimeType || 'audio/mpeg' })
+      const url = URL.createObjectURL(blob)
+      const audio = new Audio(url)
+      audio.onended = () => URL.revokeObjectURL(url)
+      await audio.play()
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : 'Unable to play listening audio.'
+      setAudioError(msg)
+    } finally {
+      setAudioLoading(false)
+    }
+  }, [apiBaseUrl, audioLoading, listeningSet?.script])
+
+  const onFinish = useCallback(async () => {
+    if (loading) return
+    setError(null)
+    if (skill === 'reading' && readingSet) {
+      setLoading(true)
+      try {
+        const res = await fetch(`${apiBaseUrl}/api/practice/mcq/grade`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ questions: readingSet.questions, answers: mcqAnswers }),
+        })
+        if (!res.ok) throw new Error(`Backend error ${res.status}`)
+        const payload = (await res.json()) as {
+          correct: number
+          total: number
+          percent: number
+          band: number
+          review?: Array<{ id: string; answer: McqKey; explanation?: string | null }>
+        }
+        setResult({
+          percent: payload.percent,
+          correct: payload.correct,
+          total: payload.total,
+          band: payload.band,
+          feedback: `Reading score: ${payload.correct}/${payload.total}. Estimated band: ${payload.band.toFixed(1)}.`,
+          review: payload.review || [],
+        })
+        setFinished(true)
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : 'Unable to grade reading.'
+        setError(msg)
+      } finally {
+        setLoading(false)
+      }
+      return
+    }
+    if (skill === 'listening' && listeningSet) {
+      setLoading(true)
+      try {
+        const res = await fetch(`${apiBaseUrl}/api/practice/mcq/grade`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ questions: listeningSet.questions, answers: mcqAnswers }),
+        })
+        if (!res.ok) throw new Error(`Backend error ${res.status}`)
+        const payload = (await res.json()) as {
+          correct: number
+          total: number
+          percent: number
+          band: number
+          review?: Array<{ id: string; answer: McqKey; explanation?: string | null }>
+        }
+        setResult({
+          percent: payload.percent,
+          correct: payload.correct,
+          total: payload.total,
+          band: payload.band,
+          feedback: `Listening score: ${payload.correct}/${payload.total}. Estimated band: ${payload.band.toFixed(1)}.`,
+          review: payload.review || [],
+        })
+        setFinished(true)
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : 'Unable to grade listening.'
+        setError(msg)
+      } finally {
+        setLoading(false)
+      }
+      return
+    }
+    if (skill === 'writing' && writingTask) {
+      if (!essayDraft.trim()) {
+        setError('Write an answer before finishing.')
+        return
+      }
+      setLoading(true)
+      try {
+        const res = await fetch(`${apiBaseUrl}/api/practice/writing/evaluate`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            taskType: writingTask.taskType,
+            prompt: writingTask.prompt,
+            essay: essayDraft,
+          }),
+        })
+        if (!res.ok) throw new Error(`Backend error ${res.status}`)
+        const payload = (await res.json()) as {
+          overallBand: number
+          feedback: string
+          actionableFixes?: string[]
+        }
+        setResult({
+          band: payload.overallBand,
+          feedback: payload.feedback || `Estimated writing band: ${payload.overallBand.toFixed(1)}.`,
+          actionableFixes: Array.isArray(payload.actionableFixes) ? payload.actionableFixes.slice(0, 3) : [],
+        })
+        setFinished(true)
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : 'Unable to evaluate writing.'
+        setError(msg)
+      } finally {
+        setLoading(false)
+      }
+    }
+  }, [apiBaseUrl, essayDraft, listeningSet, loading, mcqAnswers, readingSet, skill, writingTask])
 
   return (
     <main className="prShell">
@@ -542,8 +769,16 @@ function PracticePage({
               <button className="prHintBtn" type="button" onClick={() => setHintOpen((v) => !v)}>
                 Hint
               </button>
-              <button className="prFinishBtn" type="button" onClick={() => setFinished(true)}>
-                Finish
+              <button
+                className="prHintBtn"
+                type="button"
+                onClick={() => setUseWebSources((v) => !v)}
+                aria-pressed={useWebSources}
+              >
+                {useWebSources ? 'Sources: On' : 'Sources: Off'}
+              </button>
+              <button className="prFinishBtn" type="button" onClick={onFinish} disabled={loading}>
+                {loading ? 'Working…' : 'Finish'}
               </button>
             </div>
 
@@ -561,71 +796,88 @@ function PracticePage({
             ) : null}
 
             <div className="prContent">
-              {skill === 'reading' ? (
+              {error ? <div className="prPromptText">{error}</div> : null}
+              {loading ? <div className="prPromptText">Loading AI practice…</div> : null}
+              {!loading && skill === 'reading' && readingSet ? (
                 <div className="rdWrap">
                   <div className="rdPassage">
-                    <div className="rdTitle">Reading Passage (Demo)</div>
-                    <div className="rdText">
-                      Many people believe that building small, consistent habits is more effective than relying on motivation alone.
-                      Over time, these habits compound and lead to measurable progress.
-                    </div>
+                    <div className="rdTitle">Reading Passage</div>
+                    <div className="rdText">{readingSet.passage}</div>
                   </div>
                   <div className="rdQs">
-                    <div className="rdQ">
-                      <div className="rdQText">1) What is the main idea of the passage?</div>
-                      <div className="rdOpts">
-                        {(['A', 'B', 'C'] as const).map((k) => (
-                          <button
-                            key={k}
-                            type="button"
-                            className={`rdOpt ${readingAnswers.q1 === k ? 'active' : ''}`}
-                            onClick={() => setReadingAnswers((a) => ({ ...a, q1: k }))}
-                          >
-                            {k}){' '}
-                            {k === 'A'
-                              ? 'Motivation is the best strategy.'
-                              : k === 'B'
-                                ? 'Habits compound into progress.'
-                                : 'Progress is always fast.'}
-                          </button>
-                        ))}
+                    {readingSet.questions.map((q, idx) => (
+                      <div key={q.id} className="rdQ">
+                        <div className="rdQText">
+                          {idx + 1}) {q.question}
+                        </div>
+                        <div className="rdOpts">
+                          {(['A', 'B', 'C', 'D'] as const).map((k) => (
+                            <button
+                              key={k}
+                              type="button"
+                              className={`rdOpt ${mcqAnswers[q.id] === k ? 'active' : ''}`}
+                              onClick={() => setMcqAnswers((a) => ({ ...a, [q.id]: k }))}
+                            >
+                              {k}) {q.options[k]}
+                            </button>
+                          ))}
+                        </div>
                       </div>
-                    </div>
-                    <div className="rdQ">
-                      <div className="rdQText">2) The word “compound” most closely means…</div>
-                      <div className="rdOpts">
-                        {(['A', 'B', 'C'] as const).map((k) => (
-                          <button
-                            key={k}
-                            type="button"
-                            className={`rdOpt ${readingAnswers.q2 === k ? 'active' : ''}`}
-                            onClick={() => setReadingAnswers((a) => ({ ...a, q2: k }))}
-                          >
-                            {k}){' '}
-                            {k === 'A'
-                              ? 'grow over time'
-                              : k === 'B'
-                                ? 'disappear'
-                                : 'repeat exactly'}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
+                    ))}
                   </div>
                 </div>
-              ) : (
+              ) : null}
+
+              {!loading && skill === 'listening' && listeningSet ? (
+                <div className="rdWrap">
+                  <div className="prPlaceholder">
+                    <div className="prPromptTitle">Listening Audio</div>
+                    <div className="prPromptText">Press play once. Then answer the questions.</div>
+                    <div className="prHud" style={{ justifyContent: 'flex-start' }}>
+                      <button className="prFinishBtn" type="button" onClick={playListeningAudio} disabled={audioLoading}>
+                        {audioLoading ? 'Loading audio…' : 'Play Audio'}
+                      </button>
+                    </div>
+                    {audioError ? <div className="prPromptText">{audioError}</div> : null}
+                  </div>
+                  <div className="rdQs">
+                    {listeningSet.questions.map((q, idx) => (
+                      <div key={q.id} className="rdQ">
+                        <div className="rdQText">
+                          {idx + 1}) {q.question}
+                        </div>
+                        <div className="rdOpts">
+                          {(['A', 'B', 'C', 'D'] as const).map((k) => (
+                            <button
+                              key={k}
+                              type="button"
+                              className={`rdOpt ${mcqAnswers[q.id] === k ? 'active' : ''}`}
+                              onClick={() => setMcqAnswers((a) => ({ ...a, [q.id]: k }))}
+                            >
+                              {k}) {q.options[k]}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
+
+              {!loading && skill === 'writing' && writingTask ? (
                 <div className="prPlaceholder">
-                  <div className="prPromptTitle">Practice Prompt (Demo)</div>
-                  <div className="prPromptText">
-                    {skill === 'writing'
-                      ? 'Write 3 sentences about a memorable place you visited.'
-                      : skill === 'listening'
-                        ? 'Listen for keywords and summarize the main point.'
-                        : 'Answer the examiner question in 20 seconds.'}
-                  </div>
-                  <div className="prInputFake" aria-hidden="true" />
+                  <div className="prPromptTitle">Writing {writingTask.taskType.toUpperCase()}</div>
+                  <div className="prPromptText">{writingTask.prompt}</div>
+                  <textarea
+                    className="lsAnswerInput"
+                    value={essayDraft}
+                    onChange={(e) => setEssayDraft(e.target.value)}
+                    rows={10}
+                    placeholder="Type your answer here…"
+                    style={{ marginTop: 14 }}
+                  />
                 </div>
-              )}
+              ) : null}
             </div>
           </div>
 
@@ -635,7 +887,13 @@ function PracticePage({
                 <div className="fbAvatar" aria-hidden="true" />
                 <div className="fbSpeech">
                   <div className="fbSpeechTitle">AI Coach</div>
-                  <div className="fbSpeechText">Friendly summary generated for your level.</div>
+                  <div className="fbSpeechText">
+                    {typeof result?.band === 'number'
+                      ? `Estimated Band: ${result.band.toFixed(1)}`
+                      : typeof result?.percent === 'number'
+                        ? `Score: ${result.percent}%`
+                        : 'Summary'}
+                  </div>
                 </div>
               </div>
 
@@ -664,6 +922,31 @@ function PracticePage({
                 <div className="fbInsightTitle">AI Insight</div>
                 <div className="fbInsightText">{feedback}</div>
               </div>
+
+              {result?.actionableFixes?.length ? (
+                <div className="fbInsight">
+                  <div className="fbInsightTitle">Actionable Fixes</div>
+                  <div className="fbInsightText">
+                    {result.actionableFixes.map((x) => (
+                      <div key={x}>{x}</div>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
+
+              {result?.review?.length ? (
+                <div className="fbInsight">
+                  <div className="fbInsightTitle">Answer Key</div>
+                  <div className="fbInsightText">
+                    {result.review.map((r) => (
+                      <div key={r.id}>
+                        {r.id}: {r.answer}
+                        {r.explanation ? ` — ${r.explanation}` : ''}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
 
               <div className="fbActions">
                 <button className="fbBtn" type="button" onClick={onSaveToCalendar}>
@@ -843,6 +1126,10 @@ function LiveConsultationPage({
   onBack: () => void
   onEnd: () => void
 }) {
+  const apiBaseUrl = useMemo(
+    () => (import.meta.env.VITE_API_BASE_URL as string | undefined)?.trim() || 'http://localhost:8787',
+    [],
+  )
   const [chat, setChat] = useState<ChatMessage[]>(() => [
     { id: 't-1', from: 'Tutor', text: 'Hi! Tell me what part you want to focus on today.' },
   ])
@@ -852,13 +1139,149 @@ function LiveConsultationPage({
     'Correct: “I used to…” vs “I’m used to…”',
   ])
   const [pipOn, setPipOn] = useState(true)
+  const [joined, setJoined] = useState(false)
+  const [callError, setCallError] = useState<string | null>(null)
+  const [micOn, setMicOn] = useState(true)
+  const [camOn, setCamOn] = useState(true)
   const chatBodyRef = useRef<HTMLDivElement | null>(null)
+  const remoteVideoRef = useRef<HTMLDivElement | null>(null)
+  const localVideoRef = useRef<HTMLDivElement | null>(null)
+  const rtcRef = useRef<{
+    client: IAgoraRTCClient
+    uid: number
+    channelName: string
+    localAudio?: ILocalAudioTrack
+    localVideo?: ILocalVideoTrack
+    remoteUid?: string
+  } | null>(null)
 
   useEffect(() => {
     const el = chatBodyRef.current
     if (!el) return
     el.scrollTop = el.scrollHeight
   }, [chat.length])
+
+  const leaveCall = useCallback(async () => {
+    const rtc = rtcRef.current
+    if (!rtc) return
+    rtcRef.current = null
+    setJoined(false)
+    setCallError(null)
+    try {
+      try {
+        await rtc.client.unpublish([rtc.localAudio, rtc.localVideo].filter(Boolean) as unknown as [])
+      } catch {
+        // ignore
+      }
+      try {
+        rtc.localAudio?.stop()
+        rtc.localAudio?.close()
+      } catch {
+        // ignore
+      }
+      try {
+        rtc.localVideo?.stop()
+        rtc.localVideo?.close()
+      } catch {
+        // ignore
+      }
+      try {
+        await rtc.client.leave()
+      } catch {
+        // ignore
+      }
+    } finally {
+      if (remoteVideoRef.current) remoteVideoRef.current.innerHTML = ''
+      if (localVideoRef.current) localVideoRef.current.innerHTML = ''
+    }
+  }, [])
+
+  const joinCall = useCallback(async () => {
+    if (joined) return
+    setCallError(null)
+    const mod = (await import('agora-rtc-sdk-ng')) as typeof import('agora-rtc-sdk-ng')
+    const AgoraRTC = mod.default
+    const uid = Math.floor(Math.random() * 1_000_000_000) + 1
+    const channelName = `consult_${tutor.id}`
+    const client = AgoraRTC.createClient({ mode: 'rtc', codec: 'vp8' })
+
+    try {
+      const tokenRes = await fetch(`${apiBaseUrl}/api/agora/token`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ channelName, uid, role: 'publisher', expireSeconds: 3600 }),
+      })
+      if (!tokenRes.ok) throw new Error(`Token error ${tokenRes.status}`)
+      const tokenPayload = (await tokenRes.json()) as { token?: string; appId?: string }
+      const token = String(tokenPayload.token || '').trim()
+      const appId = String(tokenPayload.appId || '').trim()
+      if (!token || !appId) throw new Error('Invalid Agora token response')
+
+      client.on('user-published', async (user: IAgoraRTCRemoteUser, mediaType) => {
+        await client.subscribe(user, mediaType)
+        if (mediaType === 'video') {
+          if (remoteVideoRef.current) remoteVideoRef.current.innerHTML = ''
+          if (remoteVideoRef.current) user.videoTrack?.play(remoteVideoRef.current)
+        }
+        if (mediaType === 'audio') {
+          user.audioTrack?.play()
+        }
+      })
+
+      client.on('user-unpublished', (user: IAgoraRTCRemoteUser, mediaType) => {
+        if (mediaType === 'video') {
+          if (remoteVideoRef.current) remoteVideoRef.current.innerHTML = ''
+        }
+        if (mediaType === 'audio') {
+          user.audioTrack?.stop()
+        }
+      })
+
+      client.on('user-left', () => {
+        if (remoteVideoRef.current) remoteVideoRef.current.innerHTML = ''
+      })
+
+      const [localAudio, localVideo] = await AgoraRTC.createMicrophoneAndCameraTracks()
+      localAudio.setEnabled(micOn)
+      localVideo.setEnabled(camOn)
+
+      await client.join(appId, channelName, token, uid)
+      await client.publish([localAudio, localVideo])
+
+      rtcRef.current = { client, uid, channelName, localAudio, localVideo }
+      if (localVideoRef.current) localVideo.play(localVideoRef.current)
+      setJoined(true)
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : 'Unable to join Agora call.'
+      setCallError(msg)
+      try {
+        await client.leave()
+      } catch {
+        // ignore
+      }
+      if (remoteVideoRef.current) remoteVideoRef.current.innerHTML = ''
+      if (localVideoRef.current) localVideoRef.current.innerHTML = ''
+      setJoined(false)
+    }
+  }, [apiBaseUrl, camOn, joined, micOn, tutor.id])
+
+  useEffect(() => {
+    return () => {
+      void leaveCall()
+    }
+  }, [leaveCall])
+
+  useEffect(() => {
+    const rtc = rtcRef.current
+    if (!rtc) return
+    rtc.localAudio?.setEnabled(micOn)
+  }, [micOn])
+
+  useEffect(() => {
+    const rtc = rtcRef.current
+    if (!rtc) return
+    rtc.localVideo?.setEnabled(camOn)
+  }, [camOn])
 
   return (
     <main className="lcShell">
@@ -873,10 +1296,25 @@ function LiveConsultationPage({
             Live Consultation <span className="lcMono">{tutor.name}</span>
           </div>
           <div className="lcRight">
+            <button className="lcBtn" type="button" onClick={joined ? leaveCall : joinCall}>
+              {joined ? 'Leave' : 'Join'}
+            </button>
+            <button className={`lcBtn ${micOn ? 'active' : ''}`} type="button" onClick={() => setMicOn((v) => !v)} disabled={!joined}>
+              {micOn ? 'Mic On' : 'Mic Off'}
+            </button>
+            <button className={`lcBtn ${camOn ? 'active' : ''}`} type="button" onClick={() => setCamOn((v) => !v)} disabled={!joined}>
+              {camOn ? 'Cam On' : 'Cam Off'}
+            </button>
             <button className="lcBtn" type="button" onClick={() => setPipOn((v) => !v)}>
               {pipOn ? 'PiP On' : 'PiP Off'}
             </button>
-            <button className="lcBtn danger" type="button" onClick={onEnd}>
+            <button
+              className="lcBtn danger"
+              type="button"
+              onClick={() => {
+                void leaveCall().finally(onEnd)
+              }}
+            >
               End Call
             </button>
           </div>
@@ -885,20 +1323,23 @@ function LiveConsultationPage({
 
       <section className="lcStage" aria-label="Live consultation room">
         <div className="lcVideo">
-          <div className="lcTutorVideo" aria-label="Tutor video stream (demo)">
+          <div className="lcTutorVideo" aria-label="Tutor video stream">
+            <div className="lcAgoraVideo" ref={remoteVideoRef} />
             <div className="lcTutorBadge">
               <span className="tmLiveDot" aria-hidden="true" />
-              Agora Video Stream
+              {joined ? 'Agora Connected' : 'Agora Disconnected'}
             </div>
             <div className="lcTutorName">{tutor.name}</div>
           </div>
 
           {pipOn ? (
-            <div className="lcPip" aria-label="Student camera preview (demo)">
+            <div className="lcPip" aria-label="Student camera preview">
               <div className="lcPipRing" aria-hidden="true" />
-              You
+              <div className="lcAgoraPip" ref={localVideoRef} />
             </div>
           ) : null}
+
+          {callError ? <div className="lcCallError">{callError}</div> : null}
 
           <div className="lcBoard" aria-label="Shared whiteboard">
             <div className="lcBoardTop">
@@ -1942,7 +2383,6 @@ function AIVoiceLabPage({
   const [ttsEnabled, setTtsEnabled] = useState(true)
   const [ttsLoading, setTtsLoading] = useState(false)
   const [ttsError, setTtsError] = useState<string | null>(null)
-  const [voiceId, setVoiceId] = useState(() => localStorage.getItem('ielts_voice_id_v1') || '')
   const [recording, setRecording] = useState(false)
   const [sttLoading, setSttLoading] = useState(false)
   const [sttError, setSttError] = useState<string | null>(null)
@@ -1969,8 +2409,15 @@ function AIVoiceLabPage({
   const [topicError, setTopicError] = useState<string | null>(null)
   const [band9Example, setBand9Example] = useState('')
   const [band9Source, setBand9Source] = useState('')
+  const [band9Generated, setBand9Generated] = useState(false)
+  const [exampleTargetBand, setExampleTargetBand] = useState<'any' | '7' | '8' | '9'>('9')
   const [exampleLoading, setExampleLoading] = useState(false)
   const [exampleError, setExampleError] = useState<string | null>(null)
+  const [materialsQuery, setMaterialsQuery] = useState('IELTS Speaking Part 2 cue cards 2024 2025 2026')
+  const [materials, setMaterials] = useState<Array<{ title: string; url: string }>>([])
+  const [materialsLoading, setMaterialsLoading] = useState(false)
+  const [materialsError, setMaterialsError] = useState<string | null>(null)
+  const [resourcesOpen, setResourcesOpen] = useState(false)
   const [transcript, setTranscript] = useState<TranscriptItem[]>(() => [
     { id: 'intro', speaker: 'Examiner', text: "Hello. Let’s begin your IELTS Speaking test." },
   ])
@@ -1982,15 +2429,6 @@ function AIVoiceLabPage({
   const apiBaseUrl = useMemo(
     () => (import.meta.env.VITE_API_BASE_URL as string | undefined)?.trim() || 'http://localhost:8787',
     [],
-  )
-  const script = useMemo(
-    () => [
-      'I see. Let’s begin Part 1. Tell me about your hometown.',
-      'That’s an interesting point. Do you enjoy speaking English? Why or why not?',
-      `Moving on to Part 2. ${part2Topic} You have one minute to prepare. Then speak for up to two minutes. I will not interrupt your long turn.`,
-      'Thank you. Part 3 now: How could schools train communication skills more effectively?',
-    ],
-    [part2Topic],
   )
 
   const currentPartLabel = useMemo(() => {
@@ -2013,10 +2451,6 @@ function AIVoiceLabPage({
     }, 1000)
     return () => window.clearInterval(id)
   }, [part2PrepRemaining, promptIndex])
-
-  useEffect(() => {
-    localStorage.setItem('ielts_voice_id_v1', voiceId)
-  }, [voiceId])
 
   useEffect(() => {
     let active = true
@@ -2050,10 +2484,6 @@ function AIVoiceLabPage({
       const clean = text.trim()
       if (!clean || !ttsEnabled || muted) return
       setTtsError(null)
-      if (!voiceId.trim()) {
-        setTtsError('Set a ElevenLabs voiceId first.')
-        return
-      }
       if (ttsLoading) return
       setTtsLoading(true)
       try {
@@ -2062,7 +2492,6 @@ function AIVoiceLabPage({
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             text: clean,
-            voiceId: voiceId.trim(),
             modelId: 'eleven_multilingual_v2',
           }),
         })
@@ -2093,7 +2522,7 @@ function AIVoiceLabPage({
         setTtsLoading(false)
       }
     },
-    [apiBaseUrl, muted, ttsEnabled, ttsLoading, voiceId],
+    [apiBaseUrl, muted, ttsEnabled, ttsLoading],
   )
 
   const onFindRecentPart2Topic = useCallback(async () => {
@@ -2122,7 +2551,11 @@ function AIVoiceLabPage({
       const payload = (await res.json()) as { topic?: string | null; source?: string | null }
       const candidate = payload.topic || ''
       if (!candidate) throw new Error('No recent topic found')
-      setPart2Topic(candidate.replace(/\s+/g, ' ').trim())
+      const cleaned = candidate.replace(/\s+/g, ' ').trim()
+      if (!/^(describe|talk about)\b/i.test(cleaned)) {
+        throw new Error('Result was not a Part 2 cue card. Try again.')
+      }
+      setPart2Topic(cleaned)
       setPart2TopicSource(payload.source || '')
     } catch (e) {
       const msg = e instanceof Error ? e.message : 'Unable to fetch topic from backend right now.'
@@ -2144,6 +2577,7 @@ function AIVoiceLabPage({
         },
         body: JSON.stringify({
           topic: part2Topic,
+          targetBand: exampleTargetBand === 'any' ? null : exampleTargetBand,
         }),
       })
       if (!res.ok) {
@@ -2155,18 +2589,69 @@ function AIVoiceLabPage({
           throw new Error(maybeJson || `Backend error ${res.status}`)
         }
       }
-      const payload = (await res.json()) as { example?: string | null; source?: string | null }
+      const payload = (await res.json()) as {
+        example?: string | null
+        source?: string | null
+        generated?: boolean
+      }
       const sample = payload.example || ''
       if (!sample) throw new Error('No transcript example found')
-      setBand9Example(sample.replace(/\s+/g, ' ').trim())
+      setBand9Example(sample.trim())
       setBand9Source(payload.source || '')
+      setBand9Generated(Boolean(payload.generated))
     } catch (e) {
       const msg = e instanceof Error ? e.message : 'Unable to fetch Band 9 transcript from backend right now.'
       setExampleError(msg)
     } finally {
       setExampleLoading(false)
     }
-  }, [apiBaseUrl, exampleLoading, part2Topic])
+  }, [apiBaseUrl, exampleLoading, exampleTargetBand, part2Topic])
+
+  const onFindMaterials = useCallback(async () => {
+    if (materialsLoading) return
+    const query = materialsQuery.trim()
+    if (!query) return
+    setMaterialsLoading(true)
+    setMaterialsError(null)
+    try {
+      const res = await fetch(`${apiBaseUrl}/api/exa/materials`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          query,
+          type: 'auto',
+          numResults: 10,
+          mode: 'highlights',
+          maxCharacters: 4000,
+          livecrawl: 'always',
+        }),
+      })
+      if (!res.ok) {
+        const maybeJson = await res.text()
+        try {
+          const parsed = JSON.parse(maybeJson) as { error?: string; detail?: string }
+          throw new Error(parsed.detail || parsed.error || `Backend error ${res.status}`)
+        } catch {
+          throw new Error(maybeJson || `Backend error ${res.status}`)
+        }
+      }
+      const payload = (await res.json()) as {
+        results?: Array<{ title?: string | null; url?: string | null }>
+      }
+      const list =
+        payload.results
+          ?.filter((r) => r?.title && r?.url)
+          .slice(0, 6)
+          .map((r) => ({ title: String(r.title), url: String(r.url) })) || []
+      setMaterials(list)
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : 'Unable to fetch materials right now.'
+      setMaterialsError(msg)
+      setMaterials([])
+    } finally {
+      setMaterialsLoading(false)
+    }
+  }, [apiBaseUrl, materialsLoading, materialsQuery])
 
   const askExaminer = useCallback((text: string) => {
     const clean = text.trim()
@@ -2180,9 +2665,36 @@ function AIVoiceLabPage({
     void playTts(clean)
   }, [playTts])
 
+  const requestNextExaminer = useCallback(
+    async (part: 1 | 2 | 3, transcriptSnapshot: Array<{ speaker: 'Examiner' | 'You'; text: string }>) => {
+      const res = await fetch(`${apiBaseUrl}/api/speaking/next-question`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          part,
+          part2Topic: part2Topic.trim(),
+          transcript: transcriptSnapshot,
+        }),
+      })
+      if (!res.ok) {
+        const maybeJson = await res.text()
+        try {
+          const parsed = JSON.parse(maybeJson) as { error?: string; detail?: string }
+          throw new Error(parsed.detail || parsed.error || `Backend error ${res.status}`)
+        } catch {
+          throw new Error(maybeJson || `Backend error ${res.status}`)
+        }
+      }
+      const payload = (await res.json()) as { text?: string; part2Topic?: string | null }
+      const nextText = String(payload.text || '').trim()
+      const nextPart2 = String(payload.part2Topic || '').trim()
+      if (part === 2 && nextPart2) setPart2Topic(nextPart2)
+      return nextText
+    },
+    [apiBaseUrl, part2Topic],
+  )
+
   const startSession = useCallback(() => {
-    const first = script[0]?.trim()
-    if (!first) return
     setStarted(true)
     setFinished(false)
     setEvaluation(null)
@@ -2192,13 +2704,19 @@ function AIVoiceLabPage({
     setStudentDraft('')
     setPart2PrepRemaining(null)
     setMode('student')
-    setTyped(first)
-    setTranscript([
-      { id: 'intro', speaker: 'Examiner', text: "Hello. Let’s begin your IELTS Speaking test." },
-      { id: `${Date.now()}-ai`, speaker: 'Examiner', text: first },
-    ])
-    void playTts(first)
-  }, [playTts, script])
+    setTyped('')
+    const initialTranscript: TranscriptItem[] = []
+    setTranscript(initialTranscript)
+    void (async () => {
+      try {
+        const next = await requestNextExaminer(1, [])
+        askExaminer(next)
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : 'Unable to start examiner right now.'
+        setEvalError(msg)
+      }
+    })()
+  }, [askExaminer, requestNextExaminer])
 
   const startRecording = useCallback(async () => {
     if (recording || sttLoading || finished) return
@@ -2327,47 +2845,34 @@ function AIVoiceLabPage({
     setStudentDraft('')
     setMode('ai')
 
-    const isPart2 = promptIndex === 2
-    if (isPart2) {
-      if (!part2Ready) {
-        setEvalError('Start the 1-minute preparation first, then submit your long turn.')
-        setMode('student')
-        return
-      }
-      setEvaluating(true)
-      setEvalError(null)
-      try {
-        const transcriptText = nextTranscript
-          .filter((m) => m.speaker === 'You')
-          .map((m) => m.text)
-          .join(' ')
-        const res = await fetch(`${apiBaseUrl}/api/speaking/evaluate`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ transcriptText, part2Topic }),
-        })
-        if (!res.ok) throw new Error(`Backend error ${res.status}`)
-        const payload = (await res.json()) as { shadowBand?: number; actionableFixes?: string[]; model?: string }
-        const fixes = Array.isArray(payload.actionableFixes) ? payload.actionableFixes : []
-        const band = typeof payload.shadowBand === 'number' ? payload.shadowBand : shadowBand
-        setEvaluation({ shadowBand: band, actionableFixes: fixes.slice(0, 3), model: payload.model })
-        setFinished(true)
-      } catch {
-        setEvalError('Unable to evaluate right now. Showing local feedback.')
-        setFinished(true)
-      } finally {
-        setEvaluating(false)
-      }
+    if (promptIndex === 2 && !part2Ready) {
+      setEvalError('Start the 1-minute preparation first, then submit your long turn.')
+      setMode('student')
       return
     }
 
-    const nextIndex = Math.min(promptIndex + 1, script.length - 1)
-    if (nextIndex === promptIndex) return
+    const nextIndex = Math.min(promptIndex + 1, 3)
+    if (nextIndex === promptIndex) {
+      setMode('student')
+      return
+    }
     setPromptIndex(nextIndex)
+
+    const part: 1 | 2 | 3 = nextIndex <= 1 ? 1 : nextIndex === 2 ? 2 : 3
     window.setTimeout(() => {
-      askExaminer(script[nextIndex] || '')
+      void (async () => {
+        try {
+          const snapshot = nextTranscript.map((m) => ({ speaker: m.speaker, text: m.text }))
+          const next = await requestNextExaminer(part, snapshot)
+          askExaminer(next)
+        } catch (e) {
+          const msg = e instanceof Error ? e.message : 'Unable to continue examiner right now.'
+          setEvalError(msg)
+          setMode('student')
+        }
+      })()
     }, 420)
-  }, [apiBaseUrl, askExaminer, evaluating, finished, part2Ready, part2Topic, promptIndex, script, started, studentDraft, transcript, shadowBand])
+  }, [askExaminer, evaluating, finished, part2Ready, promptIndex, requestNextExaminer, started, studentDraft, transcript])
 
   const finishAndScore = useCallback(async () => {
     if (!started || finished || evaluating) return
@@ -2508,13 +3013,13 @@ function AIVoiceLabPage({
 
           <div className="lsCaption">
             <div className="lsCaptionTop">
-              <span className="lsCaptionTag">Live Caption</span>
+              <span className="lsCaptionTag">Current Turn</span>
               <span className={`lsSpeaker ${mode}`}>{mode === 'ai' ? 'Examiner' : 'You'}</span>
             </div>
             <div className="lsCaptionText">
               {mode === 'ai' ? (
                 <>
-                  Examiner: <span className="lsType">{typed}</span>
+                  <span className="lsType">{typed}</span>
                 </>
               ) : (
               <>Your turn. Speak or type your answer.</>
@@ -2556,29 +3061,90 @@ function AIVoiceLabPage({
           </div>
         </aside>
 
-        <section className="lsTranscript" aria-label="Live script transcript">
+        <section className="lsTranscript" aria-label="Conversation transcript">
           <div className="lsTranscriptTop">
-            <div className="lsTranscriptTitle">Live Script</div>
-            <div className="lsTranscriptHint">Scrolls in real-time</div>
+            <div className="lsTranscriptTitle">Conversation</div>
+            <div className="lsTranscriptActions">
+              <div className="lsTranscriptHint">Scrolls in real-time</div>
+              <button
+                className={`lsBtn lsBtnSmall ${resourcesOpen ? 'active' : ''}`}
+                type="button"
+                onClick={() => setResourcesOpen((v) => !v)}
+              >
+                Resources
+              </button>
+            </div>
           </div>
           <div className="lsTranscriptTop">
-            <div className="lsTranscriptHint">Part 2 Topic: {part2Topic}</div>
-            {part2TopicSource ? (
+            <div className="lsTranscriptHint">
+              {currentPartLabel === 'IELTS Speaking Part 2'
+                ? `Part 2 Cue Card (Examiner): ${part2Topic}`
+                : 'Part 2 Cue Card: (appears in Part 2)'}
+            </div>
+            {currentPartLabel === 'IELTS Speaking Part 2' && part2TopicSource ? (
               <a href={part2TopicSource} target="_blank" rel="noreferrer" className="lsTranscriptHint">
                 Source
               </a>
             ) : null}
           </div>
           {topicError ? <div className="lsTranscriptHint">{topicError}</div> : null}
-          {exampleError ? <div className="lsTranscriptHint">{exampleError}</div> : null}
-          {band9Example ? (
-            <div className="lsTranscriptHint">
-              <div>Band 9 Example:</div>
-              <div>{band9Example}</div>
-              {band9Source ? (
-                <a href={band9Source} target="_blank" rel="noreferrer" className="lsTranscriptHint">
-                  Source
-                </a>
+          {resourcesOpen ? (
+            <div className="lsResources" aria-label="Resources panel">
+              <div className="lsResourcesRow">
+                <input
+                  className="lsField"
+                  value={materialsQuery}
+                  onChange={(e) => setMaterialsQuery(e.target.value)}
+                  placeholder="Search IELTS practice materials…"
+                />
+                <button className="lsBtn lsBtnSmall" type="button" onClick={onFindMaterials} disabled={materialsLoading}>
+                  {materialsLoading ? 'Searching…' : 'Find Materials'}
+                </button>
+              </div>
+              {materialsError ? <div className="lsTranscriptHint">{materialsError}</div> : null}
+              {materials.length ? (
+                <div className="lsLinks" aria-label="Practice links">
+                  {materials.map((r) => (
+                    <a key={r.url} href={r.url} target="_blank" rel="noreferrer" className="lsLink">
+                      {r.title}
+                    </a>
+                  ))}
+                </div>
+              ) : null}
+
+              <div className="lsResourcesRow">
+                <select
+                  className="lsField"
+                  value={exampleTargetBand}
+                  onChange={(e) => setExampleTargetBand(e.target.value as 'any' | '7' | '8' | '9')}
+                  aria-label="Sample answer level"
+                >
+                  <option value="any">Any level</option>
+                  <option value="7">Band 7+</option>
+                  <option value="8">Band 8+</option>
+                  <option value="9">Band 9+</option>
+                </select>
+                <button className="lsBtn lsBtnSmall" type="button" onClick={onFindBand9Example} disabled={exampleLoading}>
+                  {exampleLoading ? 'Finding…' : 'Find Sample Answer'}
+                </button>
+              </div>
+
+              {exampleError ? <div className="lsTranscriptHint">{exampleError}</div> : null}
+              {band9Example ? (
+                <div className="lsExample" aria-label="Sample answer">
+                  <div className="lsExampleTitle">
+                    Sample Answer {exampleTargetBand === 'any' ? '' : `(Band ${exampleTargetBand}+)`}
+                  </div>
+                  <div className="lsExampleText">{band9Example}</div>
+                  <div className="lsExampleMeta">
+                    {band9Generated ? <span className="lsTranscriptHint">Generated</span> : null}
+                    {band9Source && !band9Generated ? (
+                      <a href={band9Source} target="_blank" rel="noreferrer" className="lsLink">
+                        Source
+                      </a>
+                    ) : null}
+                  </div>
+                </div>
               ) : null}
             </div>
           ) : null}
@@ -2619,12 +3185,6 @@ function AIVoiceLabPage({
                 </div>
               ) : null}
               <div className="lsVoiceRow">
-                <input
-                  className="lsVoiceInput"
-                  value={voiceId}
-                  onChange={(e) => setVoiceId(e.target.value)}
-                  placeholder="ElevenLabs voiceId"
-                />
                 <button
                   className={`lsBtn ${ttsEnabled ? 'active' : ''}`}
                   type="button"
@@ -2659,7 +3219,7 @@ function AIVoiceLabPage({
                   {recording ? 'Stop Recording' : sttLoading ? 'Transcribing…' : 'Record Answer'}
                 </button>
                 <button
-                  className="lsBtn"
+                  className="lsBtn primary"
                   type="button"
                   onClick={onSubmitStudent}
                   disabled={!studentDraft.trim() || evaluating || (promptIndex === 2 && !part2Ready)}
@@ -2675,7 +3235,7 @@ function AIVoiceLabPage({
           ) : null}
           {hintOpen ? (
             <div className="lsHintPop" role="dialog" aria-label="Hint keywords">
-              <div className="lsHintTitle">{EXAMINER_SYSTEM_PROMPT.split('\n')[0]}</div>
+              <div className="lsHintTitle">{EXAMINER_HINT_TITLE}</div>
               <div className="lsHintChips">
                 {['structure', 'examples', 'time markers', 'feelings', 'contrast', 'detail'].map((k) => (
                   <span key={k} className="lsChip">
@@ -2685,42 +3245,39 @@ function AIVoiceLabPage({
               </div>
             </div>
           ) : null}
-
-          <button
-            className={`lsBtn ${muted ? 'active' : ''}`}
-            type="button"
-            onClick={() => setMuted((m) => !m)}
-          >
-            {muted ? 'Muted' : 'Mute'}
-          </button>
-          <button className="lsBtn danger" type="button" onClick={onBack}>
-            End Session
-          </button>
-          <button className="lsBtn" type="button" onClick={startSession} disabled={started}>
-            {started ? 'Session Started' : 'Start Session'}
-          </button>
-          <button className="lsBtn" type="button" onClick={() => setHintOpen((v) => !v)}>
-            Ask for Hint
-          </button>
-          <button
-            className="lsBtn"
-            type="button"
-            onClick={onFindRecentPart2Topic}
-            disabled={topicLoading}
-          >
-            {topicLoading ? 'Finding Topic...' : 'Find Recent Part 2 Topic'}
-          </button>
-          <button
-            className="lsBtn"
-            type="button"
-            onClick={onFindBand9Example}
-            disabled={exampleLoading}
-          >
-            {exampleLoading ? 'Finding Example...' : 'Find Band 9 Transcript'}
-          </button>
-          <button className="lsBtn" type="button" onClick={finishAndScore} disabled={evaluating}>
-            {evaluating ? 'Scoring…' : 'Finish & Get Score'}
-          </button>
+          <div className="lsControlsRow">
+            <div className="lsControlsGroup" aria-label="Session tools">
+              <button className="lsBtn primary" type="button" onClick={startSession} disabled={started}>
+                {started ? 'Session Started' : 'Start Session'}
+              </button>
+              <button
+                className="lsBtn"
+                type="button"
+                onClick={onFindRecentPart2Topic}
+                disabled={topicLoading}
+              >
+                {topicLoading ? 'Finding Topic...' : 'Find Recent Part 2 Topic'}
+              </button>
+              <button className="lsBtn" type="button" onClick={() => setHintOpen((v) => !v)}>
+                Ask for Hint
+              </button>
+              <button
+                className={`lsBtn ${muted ? 'active' : ''}`}
+                type="button"
+                onClick={() => setMuted((m) => !m)}
+              >
+                {muted ? 'Muted' : 'Mute'}
+              </button>
+            </div>
+            <div className="lsControlsGroup" aria-label="Session actions">
+              <button className="lsBtn primary" type="button" onClick={finishAndScore} disabled={evaluating}>
+                {evaluating ? 'Scoring…' : 'Finish & Get Score'}
+              </button>
+              <button className="lsBtn danger" type="button" onClick={onBack}>
+                End Session
+              </button>
+            </div>
+          </div>
         </footer>
 
         {finished ? (
@@ -3560,13 +4117,6 @@ function App() {
                   </button>
                 ) : (
                   <>
-                    <button
-                      className="sdNavBtn primary"
-                      type="button"
-                      onClick={() => openSkillEntry('speaking')}
-                    >
-                      Speaking
-                    </button>
                     <button className="sdNavBtn" type="button" onClick={() => navigate('/student/tutors')}>
                       Tutors
                     </button>

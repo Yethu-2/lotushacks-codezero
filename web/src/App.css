@@ -2965,9 +2965,14 @@
   position: relative;
   z-index: 1;
   display: grid;
-  grid-template-columns: 1fr 300px;
+  grid-template-columns: 1fr 320px;
   gap: 14px;
   align-items: start;
+}
+
+.lsTranscript,
+.lsControls {
+  grid-column: 1 / -1;
 }
 
 .lsExaminer {
@@ -3282,6 +3287,109 @@
   gap: 12px;
 }
 
+.lsTranscriptActions {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.lsBtnSmall {
+  padding: 8px 10px;
+  border-radius: 14px;
+  font-size: 12px;
+  box-shadow: 0 14px 40px rgba(0, 0, 0, 0.38);
+}
+
+.lsResources {
+  margin-top: 10px;
+  border-radius: 18px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.03);
+  padding: 12px;
+  display: grid;
+  gap: 10px;
+}
+
+.lsResourcesRow {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+
+.lsField {
+  flex: 1;
+  min-width: 180px;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.06);
+  color: rgba(255, 255, 255, 0.92);
+  padding: 10px 12px;
+  font-family: var(--mono);
+  font-size: 13px;
+  outline: none;
+}
+
+.lsField:focus {
+  border-color: rgba(56, 189, 248, 0.35);
+}
+
+.lsLinks {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.lsLink {
+  display: block;
+  padding: 10px 12px;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(0, 0, 0, 0.22);
+  color: rgba(56, 189, 248, 0.92);
+  text-decoration: none;
+  font-size: 12px;
+  line-height: 1.35;
+  word-break: break-word;
+}
+
+.lsLink:hover {
+  border-color: rgba(56, 189, 248, 0.28);
+  transform: translateY(-1px);
+}
+
+.lsExample {
+  border-radius: 16px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(0, 0, 0, 0.22);
+  padding: 12px;
+  display: grid;
+  gap: 10px;
+}
+
+.lsExampleTitle {
+  font-family: var(--heading);
+  font-weight: 950;
+  letter-spacing: 0.2px;
+  color: rgba(255, 255, 255, 0.9);
+  font-size: 13px;
+}
+
+.lsExampleText {
+  white-space: pre-wrap;
+  font-size: 13px;
+  line-height: 1.55;
+  color: rgba(255, 255, 255, 0.82);
+}
+
+.lsExampleMeta {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
 .lsTranscriptTitle {
   font-family: var(--heading);
   font-weight: 950;
@@ -3292,7 +3400,7 @@
 
 .lsTranscriptBody {
   margin-top: 10px;
-  max-height: 220px;
+  max-height: 340px;
   overflow: auto;
   overscroll-behavior: contain;
   overflow-anchor: none;
@@ -3331,6 +3439,24 @@
   justify-content: center;
   gap: 10px;
   padding-top: 10px;
+  flex-wrap: wrap;
+}
+
+.lsControlsRow {
+  width: min(1180px, 100%);
+  margin: 0 auto;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.lsControlsGroup {
+  display: inline-flex;
+  gap: 10px;
+  align-items: center;
+  flex-wrap: wrap;
 }
 
 .lsBtn {
@@ -3339,7 +3465,7 @@
   background: rgba(255, 255, 255, 0.06);
   color: rgba(255, 255, 255, 0.92);
   border-radius: 16px;
-  padding: 12px 14px;
+  padding: 10px 12px;
   cursor: pointer;
   font-weight: 900;
   letter-spacing: 0.2px;
@@ -3350,6 +3476,22 @@
     filter 160ms ease;
 }
 
+.lsBtn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+  transform: none;
+}
+
+.lsBtn.primary {
+  border-color: rgba(56, 189, 248, 0.45);
+  background: rgba(56, 189, 248, 0.14);
+}
+
+.lsBtn.danger {
+  border-color: rgba(248, 113, 113, 0.32);
+  background: rgba(248, 113, 113, 0.1);
+}
+
 .lsBtn:hover {
   transform: translateY(-1px);
   border-color: rgba(56, 189, 248, 0.3);
@@ -3358,11 +3500,6 @@
 .lsBtn.active {
   border-color: rgba(56, 189, 248, 0.35);
   background: rgba(56, 189, 248, 0.1);
-}
-
-.lsBtn.danger {
-  border-color: rgba(248, 113, 113, 0.32);
-  background: rgba(248, 113, 113, 0.1);
 }
 
 .lsHintPop {
@@ -4227,6 +4364,14 @@
   animation: sdToastIn 220ms ease-out both;
 }
 
+.prSourcesCard {
+  width: min(860px, 100%);
+  margin-left: auto;
+  margin-right: auto;
+  justify-self: center;
+  text-align: left;
+}
+
 .prHintTitle {
   font-family: var(--heading);
   font-weight: 950;
@@ -4275,6 +4420,46 @@
   color: rgba(255, 255, 255, 0.68);
   font-size: 13px;
   line-height: 1.5;
+}
+
+.prSourcesList {
+  margin-top: 10px;
+  display: grid;
+  gap: 10px;
+  width: 100%;
+  justify-items: stretch;
+}
+
+.prSourceItem {
+  border-radius: 16px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(0, 0, 0, 0.24);
+  padding: 10px 12px;
+  display: grid;
+  gap: 6px;
+  width: 100%;
+  justify-items: start;
+  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.25);
+}
+
+.prSourceTitle {
+  color: rgba(56, 189, 248, 0.92);
+  text-decoration: none;
+  font-weight: 850;
+  letter-spacing: 0.18px;
+  font-size: 12px;
+  word-break: break-word;
+}
+
+.prSourceTitle:hover {
+  text-decoration: underline;
+}
+
+.prSourceExcerpt {
+  color: rgba(255, 255, 255, 0.72);
+  font-size: 12px;
+  line-height: 1.5;
+  word-break: break-word;
 }
 
 .prInputFake {
@@ -4941,6 +5126,11 @@
   box-shadow: 0 22px 55px rgba(0, 0, 0, 0.55);
 }
 
+.lcAgoraVideo {
+  position: absolute;
+  inset: 0;
+}
+
 .lcTutorBadge {
   position: absolute;
   left: 12px;
@@ -4980,6 +5170,13 @@
   color: rgba(255, 255, 255, 0.86);
   font-weight: 900;
   box-shadow: 0 22px 55px rgba(0, 0, 0, 0.55);
+  overflow: hidden;
+}
+
+.lcAgoraPip {
+  position: absolute;
+  inset: 0;
+  border-radius: 999px;
 }
 
 .lcPipRing {
@@ -4988,6 +5185,16 @@
   border-radius: 999px;
   border: 1px solid rgba(99, 102, 241, 0.45);
   opacity: 0.45;
+}
+
+.lcCallError {
+  margin-top: 12px;
+  border-radius: 16px;
+  border: 1px solid rgba(248, 113, 113, 0.28);
+  background: rgba(248, 113, 113, 0.12);
+  color: rgba(255, 255, 255, 0.9);
+  padding: 10px 12px;
+  font-size: 12px;
 }
 
 .lcBoard {
