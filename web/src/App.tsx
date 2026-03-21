@@ -244,6 +244,15 @@ function Icon({
   )
 }
 
+function EdulabWordmark({ className }: { className?: string }) {
+  return (
+    <span className={className ? `edWordmark ${className}` : 'edWordmark'}>
+      <span className="edWordEdu">Edu</span>
+      <span className="edWordLab">lab</span>
+    </span>
+  )
+}
+
 function SkillDuoIcon({
   name,
   className,
@@ -444,7 +453,11 @@ function PracticePage({
   const [hintOpen, setHintOpen] = useState(false)
   const [finished, setFinished] = useState(false)
   const apiBaseUrl = useMemo(
-    () => (import.meta.env.VITE_API_BASE_URL as string | undefined)?.trim() || 'http://localhost:8787',
+    () =>
+      ((import.meta.env.VITE_API_BASE_URL as string | undefined)?.trim() || 'http://localhost:8787').replace(
+        /\/+$/g,
+        '',
+      ),
     [],
   )
 
@@ -975,12 +988,71 @@ type TutorProfile = {
   bio: string
 }
 
+type ConsultRequestStatus = 'pending' | 'accepted' | 'rejected'
+
+type ConsultRequest = {
+  id: string
+  tutorId: string
+  tutorName: string
+  studentId: string
+  studentEmail: string
+  studentName: string
+  status: ConsultRequestStatus
+  createdAt: string
+  updatedAt: string
+}
+
+const CONSULT_REQUESTS_STORAGE_KEY = 'ielts_consult_requests_v1'
+
+function makeConsultRequestId() {
+  const c = globalThis.crypto as Crypto | undefined
+  if (c?.randomUUID) return c.randomUUID()
+  return `${Date.now()}-${Math.random().toString(16).slice(2)}`
+}
+
+function looksLikeUuid(value: string) {
+  const v = value.trim()
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(v)
+}
+
+function loadConsultRequests(): ConsultRequest[] {
+  const raw = localStorage.getItem(CONSULT_REQUESTS_STORAGE_KEY)
+  if (!raw) return []
+  try {
+    const parsed = JSON.parse(raw) as unknown
+    if (!Array.isArray(parsed)) return []
+    return parsed
+      .map((r) => (r && typeof r === 'object' ? (r as Record<string, unknown>) : null))
+      .filter((r): r is Record<string, unknown> => !!r)
+      .map((r) => ({
+        id: String(r.id || ''),
+        tutorId: String(r.tutorId || ''),
+        tutorName: String(r.tutorName || ''),
+        studentId: String(r.studentId || ''),
+        studentEmail: String(r.studentEmail || ''),
+        studentName: String(r.studentName || ''),
+        status: (String(r.status || 'pending') as ConsultRequestStatus) || 'pending',
+        createdAt: String(r.createdAt || ''),
+        updatedAt: String(r.updatedAt || ''),
+      }))
+      .filter((r) => r.id && r.tutorId && r.studentId)
+  } catch {
+    return []
+  }
+}
+
+function saveConsultRequests(reqs: ConsultRequest[]) {
+  localStorage.setItem(CONSULT_REQUESTS_STORAGE_KEY, JSON.stringify(reqs))
+}
+
 function TutorMarketplacePage({
   tutors,
+  errorMessage,
   onOpenTutor,
   onBack,
 }: {
   tutors: TutorProfile[]
+  errorMessage?: string | null
   onOpenTutor: (id: string) => void
   onBack: () => void
 }) {
@@ -999,43 +1071,51 @@ function TutorMarketplacePage({
 
       <section className="tmBody" aria-label="Tutor discovery">
         <div className="tmList" role="list">
-          {tutors.map((t) => (
-            <button
-              key={t.id}
-              type="button"
-              className="tmCard"
-              role="listitem"
-              onClick={() => onOpenTutor(t.id)}
-            >
-              <div className="tmAvatar" aria-hidden="true" />
-              <div className="tmInfo">
-                <div className="tmNameRow">
-                  <div className="tmName">{t.name}</div>
-                  <div className="tmRating">
-                    ★ <span className="tmMono">{t.rating.toFixed(1)}</span>
+          {tutors.length ? (
+            tutors.map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                className="tmCard"
+                role="listitem"
+                onClick={() => onOpenTutor(t.id)}
+              >
+                <div className="tmAvatar" aria-hidden="true" />
+                <div className="tmInfo">
+                  <div className="tmNameRow">
+                    <div className="tmName">{t.name}</div>
+                    <div className="tmRating">
+                      ★ <span className="tmMono">{t.rating.toFixed(1)}</span>
+                    </div>
+                  </div>
+                  <div className="tmRoleTag">IELTS Specialist</div>
+                  <div className="tmTags">
+                    {t.tags.map((tag) => (
+                      <span key={tag} className="tmChip">
+                        {tag}
+                      </span>
+                    ))}
                   </div>
                 </div>
-                <div className="tmRoleTag">IELTS Specialist</div>
-                <div className="tmTags">
-                  {t.tags.map((tag) => (
-                    <span key={tag} className="tmChip">
-                      {tag}
-                    </span>
-                  ))}
+                <div className="tmRight">
+                  {t.availability.kind === 'live' ? (
+                    <div className="tmLive">
+                      <span className="tmLiveDot" aria-hidden="true" />
+                      Live Now
+                    </div>
+                  ) : (
+                    <div className="tmSoon">Available in {t.availability.minutes}m</div>
+                  )}
                 </div>
-              </div>
-              <div className="tmRight">
-                {t.availability.kind === 'live' ? (
-                  <div className="tmLive">
-                    <span className="tmLiveDot" aria-hidden="true" />
-                    Live Now
-                  </div>
-                ) : (
-                  <div className="tmSoon">Available in {t.availability.minutes}m</div>
-                )}
-              </div>
-            </button>
-          ))}
+              </button>
+            ))
+          ) : (
+            <div className="tmEmpty" role="status">
+              {errorMessage
+                ? errorMessage
+                : 'No tutors yet. Ask a teacher to sign up, then they will appear here automatically.'}
+            </div>
+          )}
         </div>
       </section>
     </main>
@@ -1044,14 +1124,18 @@ function TutorMarketplacePage({
 
 function TutorBioPage({
   tutor,
+  request,
   onBack,
   onInstantCall,
   onBook,
+  onJoinBooked,
 }: {
   tutor: TutorProfile
+  request: ConsultRequest | null
   onBack: () => void
   onInstantCall: () => void
   onBook: () => void
+  onJoinBooked: () => void
 }) {
   return (
     <main className="tbShell">
@@ -1088,6 +1172,16 @@ function TutorBioPage({
               ) : (
                 <div className="tbSoon">Available in {tutor.availability.minutes}m</div>
               )}
+              {request?.status === 'pending' ? (
+                <div className="tbSoon">Consultation request pending</div>
+              ) : request?.status === 'accepted' ? (
+                <div className="tbLive">
+                  <span className="tmLiveDot" aria-hidden="true" />
+                  Consultation accepted
+                </div>
+              ) : request?.status === 'rejected' ? (
+                <div className="tbSoon">Consultation rejected</div>
+              ) : null}
             </div>
           </div>
 
@@ -1102,9 +1196,15 @@ function TutorBioPage({
           <div className="tbBio">{tutor.bio}</div>
 
           <div className="tbActions">
-            <button className="tbBtn" type="button" onClick={onBook}>
-              Book Session
-            </button>
+            {request?.status === 'accepted' ? (
+              <button className="tbBtn primary" type="button" onClick={onJoinBooked}>
+                Join Consultation
+              </button>
+            ) : (
+              <button className="tbBtn" type="button" onClick={onBook} disabled={request?.status === 'pending'}>
+                {request?.status === 'pending' ? 'Pending Approval' : 'Book Session'}
+              </button>
+            )}
             <button className="tbBtn primary" type="button" onClick={onInstantCall}>
               Instant Call
             </button>
@@ -1115,19 +1215,47 @@ function TutorBioPage({
   )
 }
 
+function MissingTutorPage({ onBack }: { onBack: () => void }) {
+  return (
+    <main className="tmShell">
+      <div className="tmBg" aria-hidden="true" />
+      <header className="tmTop">
+        <div className="tmBar">
+          <button className="tmBack" type="button" onClick={onBack}>
+            Back
+          </button>
+          <div className="tmTitle">Tutor Unavailable</div>
+          <div className="tmSub">This tutor is not available right now</div>
+        </div>
+      </header>
+      <section className="tmBody" aria-label="Tutor not found">
+        <div className="tmEmpty" role="status">
+          No tutor found. Ask a teacher to sign up, then they will appear in the tutor list.
+        </div>
+      </section>
+    </main>
+  )
+}
+
 type ChatMessage = { id: string; from: 'You' | 'Tutor'; text: string }
 
 function LiveConsultationPage({
   tutor,
+  sessionId,
   onBack,
   onEnd,
 }: {
   tutor: TutorProfile
+  sessionId?: string
   onBack: () => void
   onEnd: () => void
 }) {
   const apiBaseUrl = useMemo(
-    () => (import.meta.env.VITE_API_BASE_URL as string | undefined)?.trim() || 'http://localhost:8787',
+    () =>
+      ((import.meta.env.VITE_API_BASE_URL as string | undefined)?.trim() || 'http://localhost:8787').replace(
+        /\/+$/g,
+        '',
+      ),
     [],
   )
   const [chat, setChat] = useState<ChatMessage[]>(() => [
@@ -1202,7 +1330,7 @@ function LiveConsultationPage({
     const mod = (await import('agora-rtc-sdk-ng')) as typeof import('agora-rtc-sdk-ng')
     const AgoraRTC = mod.default
     const uid = Math.floor(Math.random() * 1_000_000_000) + 1
-    const channelName = `consult_${tutor.id}`
+    const channelName = `consult_${sessionId || tutor.id}`
     const client = AgoraRTC.createClient({ mode: 'rtc', codec: 'vp8' })
 
     try {
@@ -1263,7 +1391,7 @@ function LiveConsultationPage({
       if (localVideoRef.current) localVideoRef.current.innerHTML = ''
       setJoined(false)
     }
-  }, [apiBaseUrl, camOn, joined, micOn, tutor.id])
+  }, [apiBaseUrl, camOn, joined, micOn, sessionId, tutor.id])
 
   useEffect(() => {
     return () => {
@@ -1283,6 +1411,24 @@ function LiveConsultationPage({
     rtc.localVideo?.setEnabled(camOn)
   }, [camOn])
 
+  useEffect(() => {
+    const rtc = rtcRef.current
+    if (!rtc) return
+    if (!joined) return
+    if (!pipOn) return
+    if (!localVideoRef.current) return
+    try {
+      localVideoRef.current.innerHTML = ''
+    } catch {
+      // ignore
+    }
+    try {
+      rtc.localVideo?.play(localVideoRef.current)
+    } catch {
+      // ignore
+    }
+  }, [joined, pipOn])
+
   return (
     <main className="lcShell">
       <div className="lcBg" aria-hidden="true" />
@@ -1296,7 +1442,11 @@ function LiveConsultationPage({
             Live Consultation <span className="lcMono">{tutor.name}</span>
           </div>
           <div className="lcRight">
-            <button className="lcBtn" type="button" onClick={joined ? leaveCall : joinCall}>
+            <button
+              className={`lcBtn ${joined ? 'lcLeave' : 'lcJoin'}`}
+              type="button"
+              onClick={joined ? leaveCall : joinCall}
+            >
               {joined ? 'Leave' : 'Join'}
             </button>
             <button className={`lcBtn ${micOn ? 'active' : ''}`} type="button" onClick={() => setMicOn((v) => !v)} disabled={!joined}>
@@ -1330,14 +1480,14 @@ function LiveConsultationPage({
               {joined ? 'Agora Connected' : 'Agora Disconnected'}
             </div>
             <div className="lcTutorName">{tutor.name}</div>
-          </div>
 
-          {pipOn ? (
-            <div className="lcPip" aria-label="Student camera preview">
-              <div className="lcPipRing" aria-hidden="true" />
-              <div className="lcAgoraPip" ref={localVideoRef} />
-            </div>
-          ) : null}
+            {pipOn ? (
+              <div className="lcPip" aria-label="Student camera preview">
+                <div className="lcPipRing" aria-hidden="true" />
+                <div className="lcAgoraPip" ref={localVideoRef} />
+              </div>
+            ) : null}
+          </div>
 
           {callError ? <div className="lcCallError">{callError}</div> : null}
 
@@ -1439,6 +1589,10 @@ type TeacherBooking = {
 function TeacherDashboardPage({
   teacherName,
   bookings,
+  consultRequests,
+  onAcceptConsult,
+  onRejectConsult,
+  onStartConsult,
   onOpenHistory,
   onOpenConsult,
   onOpenStudio,
@@ -1446,17 +1600,28 @@ function TeacherDashboardPage({
 }: {
   teacherName?: string
   bookings: TeacherBooking[]
+  consultRequests: ConsultRequest[]
+  onAcceptConsult: (requestId: string) => void
+  onRejectConsult: (requestId: string) => void
+  onStartConsult: (requestId: string) => void
   onOpenHistory: (studentId: string) => void
   onOpenConsult: (studentId: string) => void
   onOpenStudio: () => void
   onLogout: () => void
 }) {
+  const pending = consultRequests.filter((r) => r.status === 'pending')
   return (
     <main className="thShell">
       <div className="thBg" aria-hidden="true" />
       <header className="thTop">
         <div className="thBar">
           <div className="thTitle">
+            <span className="thBrandInline">
+              <EdulabWordmark />
+            </span>{' '}
+            <span className="thBrandSep" aria-hidden="true">
+              •
+            </span>{' '}
             Teacher Dashboard <span className="thMono">{teacherName || 'Teacher'}</span>
           </div>
           <div className="thNav">
@@ -1497,6 +1662,46 @@ function TeacherDashboardPage({
             </div>
           ))}
         </div>
+
+        <div className="thSectionTop" style={{ marginTop: 18 }}>
+          <div className="thSectionTitle">Consultation Requests</div>
+          <div className="thSectionSub">Approve a student, then start the call</div>
+        </div>
+
+        <div className="thBookingRow" role="list">
+          {pending.length ? (
+            pending.map((r) => (
+              <div key={r.id} className="thBookingCard" role="listitem">
+                <div className="thBookingAvatar" aria-hidden="true" />
+                <div className="thBookingMeta">
+                  <div className="thBookingName">{r.studentName || r.studentEmail || 'Student'}</div>
+                  <div className="thBookingSub">
+                    <span className="thMono">Request</span> • {r.tutorName}
+                  </div>
+                </div>
+                <div className="thBookingActions">
+                  <button className="thBtn" type="button" onClick={() => onRejectConsult(r.id)}>
+                    Reject
+                  </button>
+                  <button
+                    className="thBtn primary"
+                    type="button"
+                    onClick={() => {
+                      onAcceptConsult(r.id)
+                      onStartConsult(r.id)
+                    }}
+                  >
+                    Accept & Start
+                  </button>
+                </div>
+              </div>
+            ))
+          ) : (
+            <div className="thPanel" style={{ width: '100%' }}>
+              <div className="thNote">No pending requests yet.</div>
+            </div>
+          )}
+        </div>
       </section>
     </main>
   )
@@ -1518,6 +1723,12 @@ function TeacherStudentHistoryPage({
             Back
           </button>
           <div className="thTitle">
+            <span className="thBrandInline">
+              <EdulabWordmark />
+            </span>{' '}
+            <span className="thBrandSep" aria-hidden="true">
+              •
+            </span>{' '}
             Study History <span className="thMono">{studentName}</span>
           </div>
           <div />
@@ -1594,7 +1805,15 @@ function TeacherLiveStudioPage({
           <button className="thBtn" type="button" onClick={onBack}>
             Back
           </button>
-          <div className="thTitle">TeacherLiveStudio</div>
+          <div className="thTitle">
+            <span className="thBrandInline">
+              <EdulabWordmark />
+            </span>{' '}
+            <span className="thBrandSep" aria-hidden="true">
+              •
+            </span>{' '}
+            Live Studio
+          </div>
           <button className="thBtn danger" type="button" onClick={onEnd}>
             End Stream
           </button>
@@ -1743,72 +1962,331 @@ function TeacherLiveStudioPage({
   )
 }
 
+type TeacherConsultMessage = { id: string; from: 'You' | 'Student'; text: string }
+
 function PrivateConsultationPage({
+  studentId,
   studentName,
+  sessionId,
   onBack,
 }: {
+  studentId: string
   studentName: string
+  sessionId?: string
   onBack: () => void
 }) {
-  const [note, setNote] = useState('')
-  const [sent, setSent] = useState<string[]>([])
+  const apiBaseUrl = useMemo(
+    () =>
+      ((import.meta.env.VITE_API_BASE_URL as string | undefined)?.trim() || 'http://localhost:8787').replace(
+        /\/+$/g,
+        '',
+      ),
+    [],
+  )
+
+  const [chat, setChat] = useState<TeacherConsultMessage[]>(() => [
+    { id: 's-1', from: 'Student', text: 'Hello teacher.' },
+  ])
+  const [draft, setDraft] = useState('')
+  const [boardItems, setBoardItems] = useState<string[]>(() => [
+    'Focus: Part 2 story arc + timing',
+    'Pronunciation: word stress and linking',
+  ])
+  const [pipOn, setPipOn] = useState(true)
+  const [joined, setJoined] = useState(false)
+  const [callError, setCallError] = useState<string | null>(null)
+  const [micOn, setMicOn] = useState(true)
+  const [camOn, setCamOn] = useState(true)
+  const chatBodyRef = useRef<HTMLDivElement | null>(null)
+  const remoteVideoRef = useRef<HTMLDivElement | null>(null)
+  const localVideoRef = useRef<HTMLDivElement | null>(null)
+  const rtcRef = useRef<{
+    client: IAgoraRTCClient
+    uid: number
+    channelName: string
+    localAudio?: ILocalAudioTrack
+    localVideo?: ILocalVideoTrack
+    remoteUid?: string
+  } | null>(null)
+
+  useEffect(() => {
+    const el = chatBodyRef.current
+    if (!el) return
+    el.scrollTop = el.scrollHeight
+  }, [chat.length])
+
+  const leaveCall = useCallback(async () => {
+    const rtc = rtcRef.current
+    if (!rtc) return
+    rtcRef.current = null
+    setJoined(false)
+    setCallError(null)
+    try {
+      try {
+        await rtc.client.unpublish([rtc.localAudio, rtc.localVideo].filter(Boolean) as unknown as [])
+      } catch {
+        // ignore
+      }
+      try {
+        rtc.localAudio?.stop()
+        rtc.localAudio?.close()
+      } catch {
+        // ignore
+      }
+      try {
+        rtc.localVideo?.stop()
+        rtc.localVideo?.close()
+      } catch {
+        // ignore
+      }
+      try {
+        await rtc.client.leave()
+      } catch {
+        // ignore
+      }
+    } finally {
+      if (remoteVideoRef.current) remoteVideoRef.current.innerHTML = ''
+      if (localVideoRef.current) localVideoRef.current.innerHTML = ''
+    }
+  }, [])
+
+  const joinCall = useCallback(async () => {
+    if (joined) return
+    setCallError(null)
+    const mod = (await import('agora-rtc-sdk-ng')) as typeof import('agora-rtc-sdk-ng')
+    const AgoraRTC = mod.default
+    const uid = Math.floor(Math.random() * 1_000_000_000) + 1
+    const channelName = `consult_${sessionId || studentId}`
+    const client = AgoraRTC.createClient({ mode: 'rtc', codec: 'vp8' })
+
+    try {
+      const tokenRes = await fetch(`${apiBaseUrl}/api/agora/token`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ channelName, uid, role: 'publisher', expireSeconds: 3600 }),
+      })
+      if (!tokenRes.ok) throw new Error(`Token error ${tokenRes.status}`)
+      const tokenPayload = (await tokenRes.json()) as { token?: string; appId?: string }
+      const token = String(tokenPayload.token || '').trim()
+      const appId = String(tokenPayload.appId || '').trim()
+      if (!token || !appId) throw new Error('Invalid Agora token response')
+
+      client.on('user-published', async (user: IAgoraRTCRemoteUser, mediaType) => {
+        await client.subscribe(user, mediaType)
+        if (mediaType === 'video') {
+          if (remoteVideoRef.current) remoteVideoRef.current.innerHTML = ''
+          if (remoteVideoRef.current) user.videoTrack?.play(remoteVideoRef.current)
+        }
+        if (mediaType === 'audio') {
+          user.audioTrack?.play()
+        }
+      })
+
+      client.on('user-unpublished', (user: IAgoraRTCRemoteUser, mediaType) => {
+        if (mediaType === 'video') {
+          if (remoteVideoRef.current) remoteVideoRef.current.innerHTML = ''
+        }
+        if (mediaType === 'audio') {
+          user.audioTrack?.stop()
+        }
+      })
+
+      client.on('user-left', () => {
+        if (remoteVideoRef.current) remoteVideoRef.current.innerHTML = ''
+      })
+
+      const [localAudio, localVideo] = await AgoraRTC.createMicrophoneAndCameraTracks()
+      localAudio.setEnabled(micOn)
+      localVideo.setEnabled(camOn)
+
+      await client.join(appId, channelName, token, uid)
+      await client.publish([localAudio, localVideo])
+      if (localVideoRef.current) localVideo.play(localVideoRef.current)
+
+      rtcRef.current = {
+        client,
+        uid,
+        channelName,
+        localAudio,
+        localVideo,
+      }
+      setJoined(true)
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : 'Unable to join Agora call.'
+      setCallError(msg)
+      try {
+        await client.leave()
+      } catch {
+        // ignore
+      }
+    }
+  }, [apiBaseUrl, camOn, joined, micOn, sessionId, studentId])
+
+  useEffect(() => {
+    return () => {
+      void leaveCall()
+    }
+  }, [leaveCall])
+
+  useEffect(() => {
+    const rtc = rtcRef.current
+    if (!rtc) return
+    rtc.localAudio?.setEnabled(micOn)
+  }, [micOn])
+
+  useEffect(() => {
+    const rtc = rtcRef.current
+    if (!rtc) return
+    rtc.localVideo?.setEnabled(camOn)
+  }, [camOn])
+
+  useEffect(() => {
+    const rtc = rtcRef.current
+    if (!rtc) return
+    if (!joined) return
+    if (!pipOn) return
+    if (!localVideoRef.current) return
+    try {
+      localVideoRef.current.innerHTML = ''
+    } catch {
+      // ignore
+    }
+    try {
+      rtc.localVideo?.play(localVideoRef.current)
+    } catch {
+      // ignore
+    }
+  }, [joined, pipOn])
 
   return (
-    <main className="thShell">
-      <div className="thBg" aria-hidden="true" />
-      <header className="thTop">
-        <div className="thBar">
-          <button className="thBtn" type="button" onClick={onBack}>
+    <main className="lcShell">
+      <div className="lcBg" aria-hidden="true" />
+
+      <header className="lcTop">
+        <div className="lcBar">
+          <button className="lcBack" type="button" onClick={onBack}>
             Back
           </button>
-          <div className="thTitle">
-            PrivateConsultation <span className="thMono">{studentName}</span>
+          <div className="lcTitle">
+            Live Consultation <span className="lcMono">{studentName}</span>
           </div>
-          <div />
+          <div className="lcRight">
+            <button
+              className={`lcBtn ${joined ? 'lcLeave' : 'lcJoin'}`}
+              type="button"
+              onClick={joined ? leaveCall : joinCall}
+            >
+              {joined ? 'Leave' : 'Join'}
+            </button>
+            <button className={`lcBtn ${micOn ? 'active' : ''}`} type="button" onClick={() => setMicOn((v) => !v)} disabled={!joined}>
+              {micOn ? 'Mic On' : 'Mic Off'}
+            </button>
+            <button className={`lcBtn ${camOn ? 'active' : ''}`} type="button" onClick={() => setCamOn((v) => !v)} disabled={!joined}>
+              {camOn ? 'Cam On' : 'Cam Off'}
+            </button>
+            <button className="lcBtn" type="button" onClick={() => setPipOn((v) => !v)}>
+              {pipOn ? 'PiP On' : 'PiP Off'}
+            </button>
+            <button
+              className="lcBtn danger"
+              type="button"
+              onClick={() => {
+                void leaveCall().finally(onBack)
+              }}
+            >
+              End Call
+            </button>
+          </div>
         </div>
       </header>
 
-      <section className="thConsult" aria-label="1-on-1 consultation">
-        <div className="thSplit">
-          <div className="thVideoPane">
-            <div className="thVideoLabel">Tutor (Agora) • Demo</div>
+      <section className="lcStage" aria-label="Live consultation room">
+        <div className="lcVideo">
+          <div className="lcTutorVideo" aria-label="Student video stream">
+            <div className="lcAgoraVideo" ref={remoteVideoRef} />
+            <div className="lcTutorBadge">
+              <span className="tmLiveDot" aria-hidden="true" />
+              {joined ? 'Agora Connected' : 'Agora Disconnected'}
+            </div>
+            <div className="lcTutorName">{studentName}</div>
+
+            {pipOn ? (
+              <div className="lcPip" aria-label="Teacher camera preview">
+                <div className="lcPipRing" aria-hidden="true" />
+                <div className="lcAgoraPip" ref={localVideoRef} />
+              </div>
+            ) : null}
           </div>
-          <div className="thVideoPane">
-            <div className="thVideoLabel">Student (Agora) • Demo</div>
+
+          {callError ? <div className="lcCallError">{callError}</div> : null}
+
+          <div className="lcBoard" aria-label="Shared whiteboard">
+            <div className="lcBoardTop">
+              <div className="lcBoardTitle">Shared Whiteboard</div>
+              <div className="lcBoardBtns">
+                <button
+                  className="lcBtn"
+                  type="button"
+                  onClick={() =>
+                    setBoardItems((items) => [...items, 'Note: improve coherence with linking phrases (demo)'])
+                  }
+                >
+                  Add Note
+                </button>
+                <button
+                  className="lcBtn"
+                  type="button"
+                  onClick={() => setBoardItems((items) => [...items, 'ElevenLabs: voice note queued (demo)'])}
+                >
+                  Voice Note
+                </button>
+              </div>
+            </div>
+
+            <div className="lcBoardBody" role="list">
+              {boardItems.map((it, i) => (
+                <div key={`${it}-${i}`} className="lcBoardItem" role="listitem">
+                  {it}
+                </div>
+              ))}
+            </div>
           </div>
         </div>
 
-        <div className="thCorrection">
-          <div className="thCorrectionTop">
-            <div className="thPanelTitle">Shared Resources</div>
-            <button
-              className="thBtn primary"
-              type="button"
-              onClick={() => {
-                const text = note.trim()
-                if (!text) return
-                setSent((s) => [text, ...s].slice(0, 6))
-                setNote('')
-              }}
-            >
-              Send Note (ElevenLabs)
-            </button>
+        <aside className="lcChat" aria-label="Live chat">
+          <div className="lcChatTop">
+            <div className="lcChatTitle">Live Chat</div>
+            <div className="lcChatSub">Discuss in real time</div>
           </div>
-          <textarea
-            className="thTextarea"
-            value={note}
-            onChange={(e) => setNote(e.target.value)}
-            placeholder="Type corrections… (will be converted to a voice note later)"
-            rows={4}
-          />
-          <div className="thSent">
-            {sent.map((t, i) => (
-              <div key={`${t}-${i}`} className="thSentItem">
-                {t}
+          <div className="lcChatBody" ref={chatBodyRef}>
+            {chat.map((m) => (
+              <div key={m.id} className={`lcMsg ${m.from === 'You' ? 'me' : 'tutor'}`}>
+                <div className="lcMsgFrom">{m.from}</div>
+                <div className="lcMsgText">{m.text}</div>
               </div>
             ))}
           </div>
-        </div>
+          <form
+            className="lcChatForm"
+            onSubmit={(e) => {
+              e.preventDefault()
+              const text = draft.trim()
+              if (!text) return
+              setChat((c) => [...c, { id: `${Date.now()}-me`, from: 'You', text }])
+              setDraft('')
+            }}
+          >
+            <input
+              className="lcChatInput"
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              placeholder="Type a message…"
+            />
+            <button className="lcSend" type="submit">
+              Send
+            </button>
+          </form>
+        </aside>
       </section>
     </main>
   )
@@ -2108,6 +2586,25 @@ function LeaderboardPage({
   const [segment, setSegment] = useState<LeaderboardSegment>('global')
   const [entered, setEntered] = useState(false)
 
+  const avatarVarsFor = useCallback((username: string) => {
+    let hash = 0
+    for (let i = 0; i < username.length; i += 1) {
+      hash = (hash * 31 + username.charCodeAt(i)) >>> 0
+    }
+    const h1 = hash % 360
+    const h2 = (h1 + 90 + (hash % 40)) % 360
+    const h3 = (h1 + 210 + (hash % 60)) % 360
+    return { ['--h1' as never]: h1, ['--h2' as never]: h2, ['--h3' as never]: h3 }
+  }, [])
+
+  const avatarInitialsFor = useCallback((username: string) => {
+    const base = username.split('#')[0]?.trim() || username.trim()
+    const letters = base.replace(/[^a-z0-9]/gi, '')
+    const first = letters.slice(0, 1).toUpperCase()
+    const second = letters.slice(1, 2).toUpperCase()
+    return `${first}${second}`.trim() || 'A'
+  }, [])
+
   useEffect(() => {
     const id = window.requestAnimationFrame(() => setEntered(true))
     return () => window.cancelAnimationFrame(id)
@@ -2199,6 +2696,13 @@ function LeaderboardPage({
           <div className="lbPodiumGrid">
             <div className="lbPodiumSlot silver">
               <div className="lbAvatar">
+                <div
+                  className="lbAvatarPic"
+                  style={avatarVarsFor(top3[1]?.username ?? 'RunnerUp')}
+                  aria-hidden="true"
+                >
+                  <span className="lbAvatarInitials">{avatarInitialsFor(top3[1]?.username ?? 'RunnerUp')}</span>
+                </div>
                 <span className="lbBandBadge">{top3[1]?.bandPrediction ?? 8.2}</span>
               </div>
               <div className="lbPName">{top3[1]?.username ?? 'RunnerUp'}</div>
@@ -2207,6 +2711,13 @@ function LeaderboardPage({
 
             <div className="lbPodiumSlot gold">
               <div className="lbAvatar crown">
+                <div
+                  className="lbAvatarPic"
+                  style={avatarVarsFor(top3[0]?.username ?? 'Champion')}
+                  aria-hidden="true"
+                >
+                  <span className="lbAvatarInitials">{avatarInitialsFor(top3[0]?.username ?? 'Champion')}</span>
+                </div>
                 <Icon name="crown" className="lbCrown" />
                 <span className="lbBandBadge">{top3[0]?.bandPrediction ?? 8.5}</span>
               </div>
@@ -2216,6 +2727,13 @@ function LeaderboardPage({
 
             <div className="lbPodiumSlot bronze">
               <div className="lbAvatar">
+                <div
+                  className="lbAvatarPic"
+                  style={avatarVarsFor(top3[2]?.username ?? 'Third')}
+                  aria-hidden="true"
+                >
+                  <span className="lbAvatarInitials">{avatarInitialsFor(top3[2]?.username ?? 'Third')}</span>
+                </div>
                 <span className="lbBandBadge">{top3[2]?.bandPrediction ?? 8.0}</span>
               </div>
               <div className="lbPName">{top3[2]?.username ?? 'Third'}</div>
@@ -2230,7 +2748,11 @@ function LeaderboardPage({
             return (
               <div key={u.id} className={`lbRow ${isYou ? 'you' : ''}`}>
                 <div className="lbRank">#{u.rank}</div>
-                <div className="lbRowAvatar" aria-hidden="true" />
+                <div className="lbRowAvatar" aria-hidden="true">
+                  <div className="lbAvatarPic" style={avatarVarsFor(u.username)}>
+                    <span className="lbAvatarInitials">{avatarInitialsFor(u.username)}</span>
+                  </div>
+                </div>
                 <div className="lbUser">
                   <div className="lbUserTop">
                     <div className="lbUserName">{u.username}</div>
@@ -2427,7 +2949,11 @@ function AIVoiceLabPage({
   const mediaRecorderRef = useRef<MediaRecorder | null>(null)
   const mediaChunksRef = useRef<BlobPart[]>([])
   const apiBaseUrl = useMemo(
-    () => (import.meta.env.VITE_API_BASE_URL as string | undefined)?.trim() || 'http://localhost:8787',
+    () =>
+      ((import.meta.env.VITE_API_BASE_URL as string | undefined)?.trim() || 'http://localhost:8787').replace(
+        /\/+$/g,
+        '',
+      ),
     [],
   )
 
@@ -3005,7 +3531,24 @@ function AIVoiceLabPage({
           </div>
 
           <div className={`lsVisualizer ${mode} ${muted ? 'muted' : ''}`} ref={visualizerRef}>
-            <div className="lsWave" aria-hidden="true" />
+            <div className="lsHumanAvatar" aria-hidden="true">
+              <div className="lsHumanHalo" />
+              <div className="lsHumanHead">
+                <div className="lsHumanHair" />
+                <div className="lsHumanFace">
+                  <div className="lsHumanBrow left" />
+                  <div className="lsHumanBrow right" />
+                  <div className="lsHumanEye left" />
+                  <div className="lsHumanEye right" />
+                  <div className="lsHumanNose" />
+                  <div className="lsHumanMouth" />
+                </div>
+              </div>
+              <div className="lsHumanBody">
+                <div className="lsHumanSuit" />
+                <div className="lsHumanTie" />
+              </div>
+            </div>
             <div className="lsWaveRing r1" aria-hidden="true" />
             <div className="lsWaveRing r2" aria-hidden="true" />
             <div className="lsWaveRing r3" aria-hidden="true" />
@@ -3368,6 +3911,7 @@ function App() {
   const clearShakeTimerRef = useRef<number | null>(null)
   const [toast, setToast] = useState<string | null>(null)
   const clearToastTimerRef = useRef<number | null>(null)
+  const [consultRequests, setConsultRequests] = useState<ConsultRequest[]>(() => loadConsultRequests())
   const sdTreeCanvasRef = useRef<HTMLDivElement | null>(null)
   const sdTreeScrollRef = useRef<HTMLDivElement | null>(null)
   const sdParallaxRafRef = useRef<number | null>(null)
@@ -3382,6 +3926,57 @@ function App() {
     return raw ? raw : null
   }, [])
   const pendingRoleKey = useMemo(() => 'ielts_pending_role_v1', [])
+  const [splashPhase, setSplashPhase] = useState<'enter' | 'exit' | 'done'>('enter')
+  const splashTimersRef = useRef<number[]>([])
+
+  const dismissSplash = useCallback(() => {
+    setSplashPhase((p) => {
+      if (p === 'done') return 'done'
+      if (p === 'exit') return 'exit'
+      return 'exit'
+    })
+    splashTimersRef.current.forEach((t) => window.clearTimeout(t))
+    splashTimersRef.current = []
+    splashTimersRef.current.push(window.setTimeout(() => setSplashPhase('done'), 420))
+  }, [])
+
+  useEffect(() => {
+    if (splashPhase !== 'enter') return
+    const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches ?? false
+    const exitAt = reduceMotion ? 220 : 1200
+    const doneAt = reduceMotion ? 360 : 1600
+    splashTimersRef.current.push(window.setTimeout(() => setSplashPhase('exit'), exitAt))
+    splashTimersRef.current.push(window.setTimeout(() => setSplashPhase('done'), doneAt))
+    return () => {
+      splashTimersRef.current.forEach((t) => window.clearTimeout(t))
+      splashTimersRef.current = []
+    }
+  }, [splashPhase])
+
+  const splash =
+    splashPhase === 'done' ? null : (
+      <div
+        className={`edSplash ${splashPhase === 'exit' ? 'exit' : ''}`}
+        role="dialog"
+        aria-label="Edulab splash"
+        aria-modal="true"
+        onClick={dismissSplash}
+        onKeyDown={(e) => {
+          if (e.key === 'Escape' || e.key === 'Enter' || e.key === ' ') dismissSplash()
+        }}
+        tabIndex={0}
+      >
+        <div className="edSplashInner">
+          <div className="edSplashMark" aria-hidden="true">
+            <Icon name="book" className="edSplashIcon" />
+          </div>
+          <div className="edSplashTitle">
+            <EdulabWordmark />
+          </div>
+          <div className="edSplashSub">Bridging Common Supervision Innovations</div>
+        </div>
+      </div>
+    )
 
   useEffect(() => {
     const onHashChange = () => {
@@ -3428,18 +4023,24 @@ function App() {
 
       const resolvedRole = roleFromProfile || pendingRole || role || 'student'
 
-      if (!roleFromProfile && supabaseConfigured) {
-        const upsertRole = pendingRole || role || 'student'
-        const upsertName = displayNameValue || displayName.trim()
-        await supabase.from('profiles').upsert(
-          {
-            id: supabaseUser.id,
-            email: emailValue || null,
-            display_name: upsertName || null,
-            role: upsertRole,
-          },
-          { onConflict: 'id' },
-        )
+      if (supabaseConfigured) {
+        const desiredRole = pendingRole || roleFromProfile || role || 'student'
+        const desiredName = displayNameValue || displayName.trim()
+        const shouldUpsert =
+          !roleFromProfile ||
+          (pendingRole && roleFromProfile !== pendingRole) ||
+          (!profile?.display_name && !!desiredName)
+        if (shouldUpsert) {
+          await supabase.from('profiles').upsert(
+            {
+              id: supabaseUser.id,
+              email: emailValue || null,
+              display_name: desiredName || null,
+              role: desiredRole,
+            },
+            { onConflict: 'id' },
+          )
+        }
       }
 
       if (pendingRole) sessionStorage.removeItem(pendingRoleKey)
@@ -3528,6 +4129,148 @@ function App() {
     if (clearToastTimerRef.current) window.clearTimeout(clearToastTimerRef.current)
     clearToastTimerRef.current = window.setTimeout(() => setToast(null), 2200)
   }, [])
+
+  useEffect(() => {
+    saveConsultRequests(consultRequests)
+  }, [consultRequests])
+
+  const currentStudentKey = useMemo(() => {
+    const id = String(currentUserId || '').trim()
+    if (id) return id
+    const em = String(user?.email || '').trim()
+    if (em) return em
+    return 'anonymous'
+  }, [currentUserId, user?.email])
+
+  const currentStudentLabel = useMemo(() => {
+    const name = String(user?.displayName || '').trim()
+    if (name) return name
+    const em = String(user?.email || '').trim()
+    return em || 'Student'
+  }, [user?.displayName, user?.email])
+
+  const bookConsultation = useCallback(
+    async (tutor: TutorProfile) => {
+      const now = new Date().toISOString()
+      const studentEmail = String(user?.email || '').trim()
+
+      if (supabaseConfigured && currentUserId && looksLikeUuid(currentUserId) && looksLikeUuid(tutor.id)) {
+        const { data, error: insertError } = await supabase
+          .from('consult_requests')
+          .insert({
+            tutor_id: tutor.id,
+            tutor_name: tutor.name,
+            student_id: currentUserId,
+            student_email: studentEmail || null,
+            student_name: currentStudentLabel,
+            status: 'pending',
+          })
+          .select('id, tutor_id, tutor_name, student_id, student_email, student_name, status, created_at, updated_at')
+          .single()
+
+        if (insertError) throw insertError
+        const req: ConsultRequest = {
+          id: String(data.id),
+          tutorId: String(data.tutor_id),
+          tutorName: String(data.tutor_name || tutor.name),
+          studentId: String(data.student_id),
+          studentEmail: String(data.student_email || studentEmail),
+          studentName: String(data.student_name || currentStudentLabel),
+          status: (data.status as ConsultRequestStatus) || 'pending',
+          createdAt: String(data.created_at || now),
+          updatedAt: String(data.updated_at || now),
+        }
+        setConsultRequests((prev) => [req, ...prev.filter((r) => r.id !== req.id)])
+        showToast('Consultation request sent. Waiting for teacher acceptance.')
+        return req
+      }
+
+      const req: ConsultRequest = {
+        id: makeConsultRequestId(),
+        tutorId: tutor.id,
+        tutorName: tutor.name,
+        studentId: currentStudentKey,
+        studentEmail,
+        studentName: currentStudentLabel,
+        status: 'pending',
+        createdAt: now,
+        updatedAt: now,
+      }
+      setConsultRequests((prev) => [req, ...prev])
+      showToast('Consultation request sent. Waiting for teacher acceptance.')
+      return req
+    },
+    [currentStudentKey, currentStudentLabel, currentUserId, showToast, user?.email],
+  )
+
+  const updateConsultationRequest = useCallback(
+    async (id: string, status: ConsultRequestStatus) => {
+      const now = new Date().toISOString()
+      setConsultRequests((prev) => prev.map((r) => (r.id === id ? { ...r, status, updatedAt: now } : r)))
+
+      if (supabaseConfigured && currentUserId && looksLikeUuid(currentUserId) && looksLikeUuid(id) && user?.role === 'teacher') {
+        await supabase
+          .from('consult_requests')
+          .update({ status, updated_at: now })
+          .eq('id', id)
+          .eq('tutor_id', currentUserId)
+      }
+    },
+    [currentUserId, user?.role],
+  )
+
+  useEffect(() => {
+    const role = user?.role
+    if (!supabaseConfigured) return
+    if (!role || !currentUserId) return
+    if (!looksLikeUuid(currentUserId)) return
+    let active = true
+
+    const fetchRequests = async () => {
+      const filterKey = role === 'teacher' ? 'tutor_id' : 'student_id'
+      const { data } = await supabase
+        .from('consult_requests')
+        .select('id, tutor_id, tutor_name, student_id, student_email, student_name, status, created_at, updated_at')
+        .eq(filterKey, currentUserId)
+        .order('created_at', { ascending: false })
+      if (!active) return
+      const list = (data || []).map((r) => ({
+        id: String(r.id),
+        tutorId: String((r as { tutor_id: unknown }).tutor_id),
+        tutorName: String((r as { tutor_name: unknown }).tutor_name || ''),
+        studentId: String((r as { student_id: unknown }).student_id),
+        studentEmail: String((r as { student_email: unknown }).student_email || ''),
+        studentName: String((r as { student_name: unknown }).student_name || ''),
+        status: (String((r as { status: unknown }).status || 'pending') as ConsultRequestStatus) || 'pending',
+        createdAt: String((r as { created_at: unknown }).created_at || ''),
+        updatedAt: String((r as { updated_at: unknown }).updated_at || ''),
+      }))
+      setConsultRequests(list)
+    }
+
+    void fetchRequests()
+
+    const channel = supabase
+      .channel(`consult_requests_${currentUserId}_${role}`)
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'consult_requests',
+          filter: `${role === 'teacher' ? 'tutor_id' : 'student_id'}=eq.${currentUserId}`,
+        },
+        () => {
+          void fetchRequests()
+        },
+      )
+      .subscribe()
+
+    return () => {
+      active = false
+      void supabase.removeChannel(channel)
+    }
+  }, [currentUserId, user?.role])
 
   const scheduleParallax = useCallback(() => {
     if (sdParallaxRafRef.current) return
@@ -3618,51 +4361,69 @@ function App() {
     [navigate],
   )
 
-  const tutors = useMemo<TutorProfile[]>(
-    () => [
-      {
-        id: 'james',
-        name: 'James',
+  const [tutors, setTutors] = useState<TutorProfile[]>(() => [])
+  const [tutorLoadError, setTutorLoadError] = useState<string | null>(null)
+
+  const loadTutorsFromSupabase = useCallback(async () => {
+    if (!supabaseConfigured) {
+      setTutorLoadError(supabaseConfigError || 'Supabase is not configured.')
+      setTutors([])
+      return
+    }
+    const { data, error: loadError } = await supabase
+      .from('profiles')
+      .select('id, display_name')
+      .eq('role', 'teacher')
+      .order('created_at', { ascending: false })
+
+    if (loadError) {
+      setTutorLoadError(`Unable to load tutors. ${loadError.message}`)
+      setTutors([])
+      return
+    }
+
+    const fromDb: TutorProfile[] = (data || []).map((r) => {
+      const id = String((r as { id: unknown }).id)
+      const name = String((r as { display_name: unknown }).display_name || 'Teacher').trim() || 'Teacher'
+      return {
+        id,
+        name,
         rating: 4.9,
-        tags: ['Speaking Expert', 'Ex-Examiner', 'Pronunciation'],
-        availability: { kind: 'live' },
-        accent: 'UK Accent',
-        specialty: 'Academic Speaking',
-        bio: 'Former IELTS examiner. Focuses on natural fluency, band descriptors, and confidence under time pressure.',
-      },
-      {
-        id: 'sophia',
-        name: 'Sophia',
-        rating: 4.8,
-        tags: ['Writing Guru', 'Task 2 Coherence', 'Band 7+'],
-        availability: { kind: 'soon', minutes: 10 },
-        accent: 'US Accent',
-        specialty: 'Writing & Feedback',
-        bio: 'Helps you structure Task 1/2 answers fast with clear coherence, strong examples, and accurate grammar.',
-      },
-      {
-        id: 'amira',
-        name: 'Amira',
-        rating: 4.9,
-        tags: ['Listening Coach', 'Trap Patterns', 'Note-taking'],
+        tags: ['Live Tutor', 'New Teacher', 'AI-Assisted'],
         availability: { kind: 'live' },
         accent: 'Neutral Accent',
-        specialty: 'Listening Strategy',
-        bio: 'Trains your ear for distractors and improves accuracy through systematic listening drills and summaries.',
-      },
-      {
-        id: 'leo',
-        name: 'Leo',
-        rating: 4.7,
-        tags: ['Reading Speed', 'T/F/NG', 'Timeboxing'],
-        availability: { kind: 'soon', minutes: 5 },
-        accent: 'AU Accent',
-        specialty: 'Reading Efficiency',
-        bio: 'Builds reading speed and precision with scanning/skimming patterns, and fixes common T/F/NG mistakes.',
-      },
-    ],
-    [],
-  )
+        specialty: 'Live Consultation',
+        bio: 'New teacher on Edulab. Book a session to start a face-to-face consultation.',
+      }
+    })
+    setTutorLoadError(null)
+    setTutors(fromDb)
+  }, [])
+
+  useEffect(() => {
+    if (user?.role !== 'student') return
+    if (!hashPath.startsWith('/student/tutors')) return
+    void loadTutorsFromSupabase()
+  }, [hashPath, loadTutorsFromSupabase, user?.role])
+
+  useEffect(() => {
+    if (!supabaseConfigured) return
+    if (user?.role !== 'student') return
+    if (!hashPath.startsWith('/student/tutors')) return
+    const channel = supabase
+      .channel(`profiles_teachers_${Date.now()}`)
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'profiles', filter: 'role=eq.teacher' },
+        () => {
+          void loadTutorsFromSupabase()
+        },
+      )
+      .subscribe()
+    return () => {
+      void supabase.removeChannel(channel)
+    }
+  }, [hashPath, loadTutorsFromSupabase, user?.role])
 
   const [fluencyScore, setFluencyScore] = useState(0.72)
   const [confidence, setConfidence] = useState(68)
@@ -3873,7 +4634,7 @@ function App() {
           email: trimmedEmail,
           password,
           options: {
-            data: { full_name: trimmedName },
+            data: { full_name: trimmedName, role },
           },
         })
         if (err) throw err
@@ -3923,21 +4684,34 @@ function App() {
 
       if (hashPath === '/teacher/studio') {
         return (
-          <TeacherLiveStudioPage
-            onBack={() => navigate('/teacher')}
-            onEnd={() => navigate('/teacher')}
-          />
+          <>
+            {splash}
+            <TeacherLiveStudioPage
+              onBack={() => navigate('/teacher')}
+              onEnd={() => navigate('/teacher')}
+            />
+          </>
         )
       }
 
       if (consultMatch) {
-        const studentId = consultMatch[1]
-        const studentName = bookings.find((b) => b.studentId === studentId)?.studentName ?? studentId
+        const consultId = consultMatch[1]
+        const req = consultRequests.find((r) => r.id === consultId) || null
+        const studentId = req?.studentId || consultId
+        const studentName =
+          req?.studentName ||
+          bookings.find((b) => b.studentId === consultId)?.studentName ||
+          consultId
         return (
-          <PrivateConsultationPage
-            studentName={studentName}
-            onBack={() => navigate('/teacher')}
-          />
+          <>
+            {splash}
+            <PrivateConsultationPage
+              studentId={studentId}
+              studentName={studentName}
+              sessionId={req?.id}
+              onBack={() => navigate('/teacher')}
+            />
+          </>
         )
       }
 
@@ -3945,89 +4719,155 @@ function App() {
         const studentId = historyMatch[1]
         const studentName = bookings.find((b) => b.studentId === studentId)?.studentName ?? studentId
         return (
-          <TeacherStudentHistoryPage
-            studentName={studentName}
-            onBack={() => navigate('/teacher')}
-          />
+          <>
+            {splash}
+            <TeacherStudentHistoryPage
+              studentName={studentName}
+              onBack={() => navigate('/teacher')}
+            />
+          </>
         )
       }
 
       return (
-        <TeacherDashboardPage
-          teacherName={name}
-          bookings={bookings}
-          onOpenHistory={(studentId) => navigate(`/teacher/history/${studentId}`)}
-          onOpenConsult={(studentId) => navigate(`/teacher/consultation/${studentId}`)}
-          onOpenStudio={() => navigate('/teacher/studio')}
-          onLogout={onLogout}
-        />
+        <>
+          {splash}
+          <TeacherDashboardPage
+            teacherName={name}
+            bookings={bookings}
+            consultRequests={consultRequests}
+            onAcceptConsult={(requestId) => updateConsultationRequest(requestId, 'accepted')}
+            onRejectConsult={(requestId) => updateConsultationRequest(requestId, 'rejected')}
+            onStartConsult={(requestId) => navigate(`/teacher/consultation/${requestId}`)}
+            onOpenHistory={(studentId) => navigate(`/teacher/history/${studentId}`)}
+            onOpenConsult={(studentId) => navigate(`/teacher/consultation/${studentId}`)}
+            onOpenStudio={() => navigate('/teacher/studio')}
+            onLogout={onLogout}
+          />
+        </>
       )
     }
     if (user.role === 'student') {
       const isCalendarPage = hashPath === '/student/calendar'
       if (hashPath === '/student/profile') {
         return (
-          <StudentProfilePage
-            userEmail={user.email}
-            displayName={name}
-            onBack={() => navigate('/student')}
-            onOpenLeaderboard={() => navigate('/student/leaderboard')}
-            onSyncCalendar={() => {
-              setSyncNonce((n) => n + 1)
-              navigate('/student/calendar')
-            }}
-          />
+          <>
+            {splash}
+            <StudentProfilePage
+              userEmail={user.email}
+              displayName={name}
+              onBack={() => navigate('/student')}
+              onOpenLeaderboard={() => navigate('/student/leaderboard')}
+              onSyncCalendar={() => {
+                setSyncNonce((n) => n + 1)
+                navigate('/student/calendar')
+              }}
+            />
+          </>
         )
       }
       if (hashPath === '/student/leaderboard') {
         return (
-          <LeaderboardPage
-            currentUserId={currentUserId}
-            onBack={() => navigate('/student')}
-            onGoLive={(rect) => {
-              setMatchmakingRect({
-                left: rect.left,
-                top: rect.top,
-                width: rect.width,
-                height: rect.height,
-              })
-              setMatchmakingOpen(true)
-            }}
-          />
+          <>
+            {splash}
+            <LeaderboardPage
+              currentUserId={currentUserId}
+              onBack={() => navigate('/student')}
+              onGoLive={(rect) => {
+                setMatchmakingRect({
+                  left: rect.left,
+                  top: rect.top,
+                  width: rect.width,
+                  height: rect.height,
+                })
+                setMatchmakingOpen(true)
+              }}
+            />
+          </>
         )
       }
       const tutorMatch = hashPath.match(/^\/student\/tutors\/([a-z0-9-]+)$/i)
-      const consultMatch = hashPath.match(/^\/student\/consultation\/([a-z0-9-]+)$/i)
+      const consultMatch = hashPath.match(/^\/student\/consultation\/([a-z0-9-]+)(?:\/([a-z0-9-]+))?$/i)
       if (hashPath === '/student/tutors') {
         return (
-          <TutorMarketplacePage
-            tutors={tutors}
-            onOpenTutor={(id) => navigate(`/student/tutors/${id}`)}
-            onBack={() => navigate('/student')}
-          />
+          <>
+            {splash}
+            <TutorMarketplacePage
+              tutors={tutors}
+              errorMessage={tutorLoadError}
+              onOpenTutor={(id) => navigate(`/student/tutors/${id}`)}
+              onBack={() => navigate('/student')}
+            />
+          </>
         )
       }
       if (tutorMatch) {
         const id = tutorMatch[1]
-        const tutor = tutors.find((t) => t.id === id) ?? tutors[0]
+        const tutor = tutors.find((t) => t.id === id)
+        if (!tutor) {
+          return (
+            <>
+              {splash}
+              <MissingTutorPage onBack={() => navigate('/student/tutors')} />
+            </>
+          )
+        }
+        const request =
+          consultRequests.find((r) => r.tutorId === tutor.id && r.studentId === currentStudentKey && r.status === 'accepted') ||
+          consultRequests.find((r) => r.tutorId === tutor.id && r.studentId === currentStudentKey && r.status === 'pending') ||
+          null
         return (
-          <TutorBioPage
-            tutor={tutor}
-            onBack={() => navigate('/student/tutors')}
-            onBook={() => showToast('Demo: session booked')}
-            onInstantCall={() => navigate(`/student/consultation/${tutor.id}`)}
-          />
+          <>
+            {splash}
+            <TutorBioPage
+              tutor={tutor}
+              request={request}
+              onBack={() => navigate('/student/tutors')}
+              onBook={() => {
+                if (request?.status === 'pending') {
+                  showToast('Request already sent. Waiting for teacher.')
+                  return
+                }
+                if (request?.status === 'accepted') {
+                  navigate(`/student/consultation/${tutor.id}/${request.id}`)
+                  return
+                }
+                void bookConsultation(tutor)
+              }}
+              onJoinBooked={() => {
+                if (request?.status !== 'accepted') {
+                  showToast('This consultation is not accepted yet.')
+                  return
+                }
+                navigate(`/student/consultation/${tutor.id}/${request.id}`)
+              }}
+              onInstantCall={() => navigate(`/student/consultation/${tutor.id}`)}
+            />
+          </>
         )
       }
       if (consultMatch) {
-        const id = consultMatch[1]
-        const tutor = tutors.find((t) => t.id === id) ?? tutors[0]
+        const tutorId = consultMatch[1]
+        const sessionId = consultMatch[2] || undefined
+        const tutor = tutors.find((t) => t.id === tutorId)
+        if (!tutor) {
+          return (
+            <>
+              {splash}
+              <MissingTutorPage onBack={() => navigate('/student/tutors')} />
+            </>
+          )
+        }
         return (
-          <LiveConsultationPage
-            tutor={tutor}
-            onBack={() => navigate(`/student/tutors/${tutor.id}`)}
-            onEnd={() => navigate('/student/tutors')}
-          />
+          <>
+            {splash}
+            <LiveConsultationPage
+              tutor={tutor}
+              sessionId={sessionId}
+              onBack={() => navigate(`/student/tutors/${tutor.id}`)}
+              onEnd={() => navigate('/student/tutors')}
+            />
+          </>
         )
       }
       const practiceMatch = hashPath.match(/^\/student\/practice\/(reading|listening|writing)$/)
@@ -4039,24 +4879,30 @@ function App() {
           ? (parsed.level as CefrLevel)
           : 'B2'
         return (
-          <PracticePage
-            skill={skill}
-            level={level}
-            onBack={() => navigate('/student')}
-            onSaveToCalendar={() => navigate('/student/calendar')}
-          />
+          <>
+            {splash}
+            <PracticePage
+              skill={skill}
+              level={level}
+              onBack={() => navigate('/student')}
+              onSaveToCalendar={() => navigate('/student/calendar')}
+            />
+          </>
         )
       }
       const isVoiceLabPage =
         hashPath === '/student/voice-lab' || hashPath === '/student/speaking'
       if (isVoiceLabPage) {
         return (
-          <AIVoiceLabPage
-            displayName={name}
-            onBack={() => navigate('/student')}
-            onLogout={onLogout}
-            onSaveToCalendar={() => navigate('/student/calendar')}
-          />
+          <>
+            {splash}
+            <AIVoiceLabPage
+              displayName={name}
+              onBack={() => navigate('/student')}
+              onLogout={onLogout}
+              onSaveToCalendar={() => navigate('/student/calendar')}
+            />
+          </>
         )
       }
       const streakDays = 7
@@ -4148,7 +4994,9 @@ function App() {
       ] as const
 
       return (
-        <main className="sdShell">
+        <>
+          {splash}
+          <main className="sdShell">
           <div className="gaBg" aria-hidden="true">
             <div className="gaGrid" />
             <div className="gaOrbs">
@@ -4167,6 +5015,14 @@ function App() {
           <header className="sdTop">
             <div className="sdIsland" role="navigation" aria-label="Student top navigation">
               <div className="sdLeft">
+                <button className="sdBrand" type="button" onClick={() => navigate('/student')} aria-label="Edulab home">
+                  <span className="sdBrandMark" aria-hidden="true">
+                    <Icon name="book" className="sdBrandIcon" />
+                  </span>
+                  <span className="sdBrandText">
+                    <EdulabWordmark />
+                  </span>
+                </button>
                 <div className="sdFlame">
                   <Icon name="flame" className="sdFlameIcon" />
                   <span className="sdFlameGlow" aria-hidden="true" />
@@ -4558,19 +5414,10 @@ function App() {
             <button
               type="button"
               className="sdFab"
-              onClick={(e) => {
-                const rect = (e.currentTarget as HTMLButtonElement).getBoundingClientRect()
-                setMatchmakingRect({
-                  left: rect.left,
-                  top: rect.top,
-                  width: rect.width,
-                  height: rect.height,
-                })
-                setMatchmakingOpen(true)
-              }}
+              onClick={() => navigate('/student/speaking')}
             >
               <span className="sdFabPulse" aria-hidden="true" />
-              Start Mock Test
+              Real Time AI Speaking Test
             </button>
           ) : null}
 
@@ -4598,11 +5445,14 @@ function App() {
               {toast}
             </div>
           ) : null}
-        </main>
+          </main>
+        </>
       )
     }
     return (
-      <main className="gaShell">
+      <>
+        {splash}
+        <main className="gaShell">
         <div className="gaBg" aria-hidden="true">
           <div className="gaGrid" />
           <div className="gaOrbs">
@@ -4618,11 +5468,13 @@ function App() {
             <header className="gaHeader">
               <div className="gaBrand">
                 <div className="gaBrandMark" aria-hidden="true">
-                  <Icon name="trophy" className="gaBrandIcon" />
+                  <Icon name="book" className="gaBrandIcon" />
                 </div>
                 <div className="gaBrandText">
-                  <div className="gaBrandTitle">IELTS Quest</div>
-                  <div className="gaBrandSub">Gamified practice arena</div>
+                  <div className="gaBrandTitle">
+                    <EdulabWordmark />
+                  </div>
+                  <div className="gaBrandSub">Bridging Common Supervision Innovations</div>
                 </div>
               </div>
               <div className="gaPills">
@@ -4686,12 +5538,15 @@ function App() {
             </div>
           </div>
         </section>
-      </main>
+        </main>
+      </>
     )
   }
 
   return (
-    <main className="gaShell">
+    <>
+      {splash}
+      <main className="gaShell">
       <div className="gaBg" aria-hidden="true">
         <div className="gaGrid" />
         <div className="gaOrbs">
@@ -4712,11 +5567,13 @@ function App() {
           <header className="gaHeader">
             <div className="gaBrand">
               <div className="gaBrandMark" aria-hidden="true">
-                <Icon name="trophy" className="gaBrandIcon" />
+                <Icon name="book" className="gaBrandIcon" />
               </div>
               <div className="gaBrandText">
-                <div className="gaBrandTitle">IELTS Quest</div>
-                <div className="gaBrandSub">Level up your English</div>
+                <div className="gaBrandTitle">
+                  <EdulabWordmark />
+                </div>
+                <div className="gaBrandSub">Bridging Common Supervision Innovations</div>
               </div>
             </div>
 
@@ -4992,7 +5849,8 @@ function App() {
           ))}
         </div>
       </section>
-    </main>
+      </main>
+    </>
   )
 }
 

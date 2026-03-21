@@ -14,7 +14,7 @@ const RECENT_TOPIC_START_PUBLISHED_DATE = '2024-01-01T00:00:00.000Z'
 
 app.use(
   cors({
-    origin: process.env.WEB_ORIGIN || true,
+    origin: true,
   }),
 )
 app.use(express.json({ limit: '1mb' }))

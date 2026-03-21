@@ -6,6 +6,163 @@
   overflow: hidden;
 }
 
+.edSplash {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  background:
+    radial-gradient(920px 540px at 50% 35%, rgba(45, 212, 191, 0.22), transparent 60%),
+    radial-gradient(900px 620px at 70% 25%, rgba(56, 189, 248, 0.22), transparent 60%),
+    radial-gradient(1000px 900px at 35% 80%, rgba(162, 88, 255, 0.18), transparent 62%),
+    linear-gradient(120deg, rgba(5, 6, 12, 0.96), rgba(11, 12, 22, 0.96));
+  animation: edSplashIn 520ms ease both;
+}
+
+.edSplash.exit {
+  animation: edSplashOut 420ms ease both;
+}
+
+.edSplashInner {
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  padding: 30px 18px;
+  text-align: center;
+  transform: translateY(-8px);
+}
+
+.edSplashMark {
+  width: 78px;
+  height: 78px;
+  border-radius: 26px;
+  display: grid;
+  place-items: center;
+  background: linear-gradient(135deg, rgba(45, 212, 191, 0.28), rgba(56, 189, 248, 0.16));
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow:
+    0 30px 80px rgba(0, 0, 0, 0.62),
+    0 0 0 1px rgba(45, 212, 191, 0.12) inset;
+  position: relative;
+  overflow: hidden;
+  animation: edMarkPop 700ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.edSplashMark::after {
+  content: '';
+  position: absolute;
+  inset: -60%;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.18), transparent);
+  transform: rotate(25deg);
+  opacity: 0.35;
+}
+
+.edSplashIcon {
+  width: 34px;
+  height: 34px;
+  fill: rgba(45, 212, 191, 0.95);
+  filter: drop-shadow(0 0 16px rgba(45, 212, 191, 0.25));
+  position: relative;
+  z-index: 1;
+}
+
+.edSplashTitle {
+  font-size: clamp(30px, 4vw, 44px);
+  line-height: 1.05;
+  animation: edTextRise 700ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation-delay: 60ms;
+}
+
+.edSplashSub {
+  max-width: 540px;
+  color: rgba(255, 255, 255, 0.72);
+  font-size: 13px;
+  letter-spacing: 0.24px;
+  text-transform: uppercase;
+  animation: edTextFade 780ms ease both;
+  animation-delay: 140ms;
+}
+
+.edWordmark {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0;
+  font-family: var(--heading);
+  font-weight: 950;
+  letter-spacing: 0.24px;
+}
+
+.edWordEdu {
+  background: linear-gradient(135deg, rgba(45, 212, 191, 1), rgba(56, 189, 248, 1));
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.edWordLab {
+  color: rgba(255, 255, 255, 0.9);
+}
+
+@keyframes edSplashIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes edSplashOut {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes edMarkPop {
+  from {
+    transform: scale(0.86);
+    opacity: 0;
+  }
+  to {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+
+@keyframes edTextRise {
+  from {
+    transform: translateY(8px);
+    opacity: 0;
+  }
+  to {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+
+@keyframes edTextFade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes edSplashSweep {
+  0% {
+    transform: translateX(-40%) rotate(25deg);
+  }
+  100% {
+    transform: translateX(40%) rotate(25deg);
+  }
+}
+
 .gaBg {
   position: absolute;
   inset: -1px;
@@ -213,6 +370,10 @@
   color: rgba(255, 255, 255, 0.62);
   font-size: 13px;
   margin-top: 2px;
+}
+
+.gaBrandTitle .edWordmark {
+  font-size: 18px;
 }
 
 .gaTabs {
@@ -1269,6 +1430,60 @@
   height: 26px;
   background: rgba(255, 255, 255, 0.14);
   border-radius: 999px;
+}
+
+.sdBrand {
+  appearance: none;
+  border: none;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  padding: 6px 10px 6px 8px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  cursor: pointer;
+  transition:
+    transform 160ms ease,
+    border-color 160ms ease,
+    background 160ms ease;
+}
+
+.sdBrand:hover {
+  transform: translateY(-1px);
+  border-color: rgba(45, 212, 191, 0.22);
+  background: rgba(45, 212, 191, 0.06);
+}
+
+.sdBrand:focus-visible {
+  outline: 2px solid rgba(45, 212, 191, 0.55);
+  outline-offset: 3px;
+}
+
+.sdBrandMark {
+  width: 34px;
+  height: 34px;
+  border-radius: 14px;
+  display: grid;
+  place-items: center;
+  background: rgba(45, 212, 191, 0.08);
+  border: 1px solid rgba(45, 212, 191, 0.18);
+  position: relative;
+  overflow: hidden;
+}
+
+.sdBrandIcon {
+  width: 18px;
+  height: 18px;
+  fill: rgba(45, 212, 191, 0.95);
+  filter: drop-shadow(0 0 12px rgba(45, 212, 191, 0.22));
+  position: relative;
+  z-index: 1;
+}
+
+.sdBrandText .edWordmark {
+  font-size: 15px;
+  line-height: 1;
 }
 
 .sdFlame {
@@ -2626,6 +2841,12 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .edSplash,
+  .edSplashMark,
+  .edSplashSub,
+  .edSplashTitle {
+    animation: none !important;
+  }
   .sdIsland,
   .sdFlameIcon,
   .sdNodeGlow,
@@ -3024,19 +3245,16 @@
   height: 300px;
   border-radius: 999px;
   position: relative;
-  --amp: 0.8;
-}
-
-.lsWave {
-  position: absolute;
-  inset: 0;
-  border-radius: 999px;
+  display: grid;
+  place-items: center;
   border: 1px solid rgba(255, 255, 255, 0.12);
   background:
-    radial-gradient(circle at 50% 50%, rgba(0, 0, 0, 0.35), rgba(0, 0, 0, 0.75));
+    radial-gradient(circle at 50% 40%, rgba(255, 255, 255, 0.08), transparent 58%),
+    rgba(0, 0, 0, 0.22);
   box-shadow:
     0 30px 90px rgba(0, 0, 0, 0.55),
-    0 0 calc(34px * var(--amp)) rgba(56, 189, 248, 0.14);
+    0 0 calc(34px * var(--amp)) rgba(56, 189, 248, 0.12);
+  --amp: 0.8;
 }
 
 .lsVisualizer.ai .lsWave {
@@ -3049,6 +3267,222 @@
   box-shadow:
     0 30px 90px rgba(0, 0, 0, 0.55),
     0 0 calc(44px * var(--amp)) rgba(34, 197, 94, 0.22);
+}
+
+.lsVisualizer.ai {
+  box-shadow:
+    0 30px 90px rgba(0, 0, 0, 0.55),
+    0 0 calc(44px * var(--amp)) rgba(56, 189, 248, 0.18);
+}
+
+.lsVisualizer.student {
+  box-shadow:
+    0 30px 90px rgba(0, 0, 0, 0.55),
+    0 0 calc(44px * var(--amp)) rgba(34, 197, 94, 0.18);
+}
+
+.lsHumanAvatar {
+  width: 168px;
+  height: 168px;
+  position: relative;
+  display: grid;
+  place-items: center;
+  animation: lsHumanFloat 3.6s ease-in-out infinite;
+}
+
+.lsHumanHalo {
+  position: absolute;
+  inset: -18px;
+  border-radius: 999px;
+  background:
+    radial-gradient(circle at 50% 50%, rgba(56, 189, 248, 0.36), transparent 58%),
+    radial-gradient(circle at 35% 35%, rgba(45, 212, 191, 0.22), transparent 62%),
+    radial-gradient(circle at 70% 30%, rgba(162, 88, 255, 0.22), transparent 64%);
+  filter: blur(16px);
+  opacity: 0.9;
+}
+
+.lsVisualizer.student .lsHumanHalo {
+  background:
+    radial-gradient(circle at 50% 50%, rgba(34, 197, 94, 0.22), transparent 55%),
+    radial-gradient(circle at 35% 35%, rgba(56, 189, 248, 0.12), transparent 60%);
+}
+
+.lsHumanHead {
+  width: 98px;
+  height: 108px;
+  border-radius: 46px 46px 56px 56px;
+  background:
+    radial-gradient(circle at 32% 28%, rgba(255, 255, 255, 0.55), transparent 58%),
+    linear-gradient(180deg, rgba(255, 242, 229, 0.92), rgba(255, 210, 186, 0.72));
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  position: relative;
+  z-index: 1;
+  overflow: hidden;
+  box-shadow:
+    0 18px 44px rgba(0, 0, 0, 0.5),
+    0 0 0 1px rgba(56, 189, 248, 0.14) inset,
+    0 0 26px rgba(56, 189, 248, 0.14);
+}
+
+.lsHumanHair {
+  position: absolute;
+  inset: -18px -14px auto -14px;
+  height: 58px;
+  border-radius: 999px;
+  background: radial-gradient(circle at 50% 30%, rgba(37, 28, 24, 0.72), rgba(10, 8, 7, 0.95));
+  opacity: 0.92;
+}
+
+.lsHumanFace {
+  position: absolute;
+  left: 50%;
+  top: 44px;
+  width: 76px;
+  height: 68px;
+  transform: translateX(-50%);
+}
+
+.lsHumanBrow {
+  position: absolute;
+  top: 6px;
+  width: 18px;
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(60, 34, 22, 0.55);
+  opacity: 0.6;
+}
+
+.lsHumanBrow.left {
+  left: 12px;
+  transform: rotate(-8deg);
+}
+
+.lsHumanBrow.right {
+  right: 12px;
+  transform: rotate(8deg);
+}
+
+.lsHumanEye {
+  position: absolute;
+  top: 18px;
+  width: 14px;
+  height: 10px;
+  border-radius: 999px;
+  background: rgba(34, 20, 16, 0.58);
+  transform-origin: center;
+  animation: lsEyeBlink 4.6s ease-in-out infinite;
+}
+
+.lsHumanEye.left {
+  left: 12px;
+}
+
+.lsHumanEye.right {
+  right: 12px;
+}
+
+.lsHumanNose {
+  position: absolute;
+  left: 50%;
+  top: 30px;
+  width: 8px;
+  height: 14px;
+  transform: translateX(-50%);
+  border-radius: 999px;
+  background: rgba(90, 36, 16, 0.1);
+}
+
+.lsHumanMouth {
+  position: absolute;
+  left: 50%;
+  top: 50px;
+  width: 26px;
+  height: 10px;
+  transform: translateX(-50%);
+  border-radius: 0 0 12px 12px;
+  border: 2px solid rgba(110, 40, 22, 0.3);
+  border-top: none;
+  opacity: 0.75;
+}
+
+.lsVisualizer.ai:not(.muted) .lsHumanMouth {
+  animation: lsMouthTalk 820ms ease-in-out infinite;
+}
+
+.lsHumanBody {
+  width: 124px;
+  height: 78px;
+  margin-top: -8px;
+  border-radius: 28px 28px 36px 36px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background:
+    radial-gradient(140px 80px at 50% -10%, rgba(255, 255, 255, 0.12), transparent 68%),
+    linear-gradient(180deg, rgba(241, 245, 249, 0.16), rgba(148, 163, 184, 0.12));
+  position: relative;
+  z-index: 0;
+  overflow: hidden;
+  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.45);
+}
+
+.lsHumanSuit {
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(120px 70px at 50% 0%, rgba(56, 189, 248, 0.16), transparent 65%),
+    radial-gradient(150px 80px at 18% 28%, rgba(162, 88, 255, 0.12), transparent 70%),
+    radial-gradient(140px 90px at 78% 40%, rgba(45, 212, 191, 0.1), transparent 70%);
+  opacity: 1;
+}
+
+.lsHumanTie {
+  position: absolute;
+  left: 50%;
+  top: 14px;
+  width: 10px;
+  height: 44px;
+  transform: translateX(-50%);
+  border-radius: 999px;
+  background: linear-gradient(180deg, rgba(45, 212, 191, 0.75), rgba(56, 189, 248, 0.2));
+  opacity: 0.95;
+}
+
+@keyframes lsHumanFloat {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-3px);
+  }
+}
+
+@keyframes lsEyeBlink {
+  0%,
+  90%,
+  100% {
+    transform: scaleY(1);
+  }
+  92% {
+    transform: scaleY(0.15);
+  }
+  94% {
+    transform: scaleY(1);
+  }
+}
+
+@keyframes lsMouthTalk {
+  0%,
+  100% {
+    height: 10px;
+    width: 26px;
+    opacity: 0.72;
+  }
+  50% {
+    height: 14px;
+    width: 24px;
+    opacity: 0.9;
+  }
 }
 
 .lsVisualizer.muted {
@@ -3631,6 +4065,9 @@
 
 @media (prefers-reduced-motion: reduce) {
   .lsWaveRing,
+  .lsHumanAvatar,
+  .lsHumanEye,
+  .lsHumanMouth,
   .lsCursor,
   .lsLiveDot {
     animation: none !important;
@@ -4810,6 +5247,18 @@
   gap: 12px;
 }
 
+.tmEmpty {
+  padding: 22px 18px;
+  border-radius: 24px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.05);
+  color: rgba(255, 255, 255, 0.74);
+  backdrop-filter: blur(16px);
+  box-shadow: 0 28px 75px rgba(0, 0, 0, 0.55);
+  font-weight: 800;
+  line-height: 1.35;
+}
+
 .tmCard {
   appearance: none;
   border: 1px solid rgba(255, 255, 255, 0.12);
@@ -5089,6 +5538,16 @@
   background: rgba(248, 113, 113, 0.1);
 }
 
+.lcBtn.lcJoin {
+  border-color: rgba(34, 197, 94, 0.32);
+  background: rgba(34, 197, 94, 0.14);
+}
+
+.lcBtn.lcLeave {
+  border-color: rgba(248, 113, 113, 0.32);
+  background: rgba(248, 113, 113, 0.14);
+}
+
 .lcStage {
   width: min(1180px, 100%);
   margin: 0 auto;
@@ -5158,8 +5617,8 @@
 
 .lcPip {
   position: absolute;
-  right: 16px;
-  bottom: 16px;
+  right: 14px;
+  bottom: 14px;
   width: 110px;
   height: 110px;
   border-radius: 999px;
@@ -5171,6 +5630,7 @@
   font-weight: 900;
   box-shadow: 0 22px 55px rgba(0, 0, 0, 0.55);
   overflow: hidden;
+  z-index: 3;
 }
 
 .lcAgoraPip {
@@ -5495,6 +5955,33 @@
     rgba(255, 255, 255, 0.05);
   position: relative;
   box-shadow: 0 22px 55px rgba(0, 0, 0, 0.55);
+  overflow: hidden;
+}
+
+.lbAvatarPic {
+  --h1: 210;
+  --h2: 280;
+  --h3: 170;
+  position: absolute;
+  inset: 0;
+  border-radius: 999px;
+  display: grid;
+  place-items: center;
+  background:
+    radial-gradient(circle at 28% 28%, hsla(var(--h2) 92% 62% / 0.65), transparent 55%),
+    radial-gradient(circle at 74% 78%, hsla(var(--h3) 92% 60% / 0.6), transparent 58%),
+    linear-gradient(135deg, hsla(var(--h1) 86% 54% / 0.95), hsla(var(--h2) 86% 52% / 0.85));
+  filter: saturate(1.08);
+}
+
+.lbAvatarInitials {
+  font-family: var(--heading);
+  font-weight: 950;
+  letter-spacing: 0.22px;
+  color: rgba(255, 255, 255, 0.92);
+  text-shadow: 0 10px 26px rgba(0, 0, 0, 0.55);
+  font-size: 22px;
+  user-select: none;
 }
 
 .lbAvatar.crown {
@@ -5511,6 +5998,7 @@
   height: 18px;
   fill: rgba(253, 224, 71, 0.95);
   filter: drop-shadow(0 0 14px rgba(253, 224, 71, 0.35));
+  z-index: 2;
 }
 
 .lbBandBadge {
@@ -5524,6 +6012,7 @@
   color: rgba(255, 255, 255, 0.92);
   font-family: var(--mono);
   font-size: 12px;
+  z-index: 2;
 }
 
 .lbPName {
@@ -5619,6 +6108,13 @@
   border-radius: 999px;
   border: 1px solid rgba(255, 255, 255, 0.14);
   background: rgba(0, 0, 0, 0.25);
+  position: relative;
+  overflow: hidden;
+}
+
+.lbRowAvatar .lbAvatarInitials {
+  font-size: 12px;
+  letter-spacing: 0.18px;
 }
 
 .lbUserTop {
@@ -5766,6 +6262,14 @@
   font-weight: 950;
   letter-spacing: 0.22px;
   color: rgba(255, 255, 255, 0.92);
+}
+
+.thBrandInline .edWordmark {
+  font-size: 16px;
+}
+
+.thBrandSep {
+  opacity: 0.55;
 }
 
 .thMono {
