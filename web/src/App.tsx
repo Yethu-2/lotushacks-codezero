@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { IAgoraRTCClient, IAgoraRTCRemoteUser, ILocalAudioTrack, ILocalVideoTrack } from 'agora-rtc-sdk-ng'
 import './App.css'
+import { supabase, supabaseConfigError, supabaseConfigured } from './supabaseClient'
 
 type AuthMode = 'signin' | 'signup'
 
@@ -25,7 +26,6 @@ type StudyPlanItem = {
   milestone?: string
 }
 
-const AUTH_STORAGE_KEY = 'ielts_auth_v1'
 const EXAM_DATE_STORAGE_KEY = 'ielts_exam_date_v1'
 
 declare global {
@@ -3353,24 +3353,8 @@ function App() {
     height: number
   } | null>(null)
   const [levelPickerSkill, setLevelPickerSkill] = useState<PracticeSkill | null>(null)
-  const [user, setUser] = useState<AuthedUser | null>(() => {
-    const raw = localStorage.getItem(AUTH_STORAGE_KEY)
-    if (!raw) return null
-    try {
-      const parsed = JSON.parse(raw) as Partial<AuthedUser>
-      if (parsed?.email) {
-        return {
-          email: parsed.email,
-          displayName: parsed.displayName,
-          role: parsed.role === 'teacher' ? 'teacher' : 'student',
-        }
-      }
-      return null
-    } catch {
-      localStorage.removeItem(AUTH_STORAGE_KEY)
-      return null
-    }
-  })
+  const [user, setUser] = useState<AuthedUser | null>(null)
+  const [currentUserId, setCurrentUserId] = useState<string | null>(null)
   const [role, setRole] = useState<UserRole | null>(null)
   const [email, setEmail] = useState('')
   const [displayName, setDisplayName] = useState('')
@@ -3397,6 +3381,7 @@ function App() {
     const raw = (import.meta.env.VITE_GOOGLE_CLIENT_ID as string | undefined)?.trim()
     return raw ? raw : null
   }, [])
+  const pendingRoleKey = useMemo(() => 'ielts_pending_role_v1', [])
 
   useEffect(() => {
     const onHashChange = () => {
@@ -3406,6 +3391,85 @@ function App() {
     window.addEventListener('hashchange', onHashChange)
     return () => window.removeEventListener('hashchange', onHashChange)
   }, [])
+
+  const loadAuthedUserFromSupabase = useCallback(
+    async (supabaseUser: { id: string; email?: string | null; user_metadata?: Record<string, unknown> } | null) => {
+      if (!supabaseUser) {
+        setUser(null)
+        setCurrentUserId(null)
+        return
+      }
+
+      const emailValue = String(supabaseUser.email || '').trim()
+      const meta = supabaseUser.user_metadata || {}
+      const metaName =
+        (typeof meta.full_name === 'string' ? meta.full_name : null) ||
+        (typeof meta.name === 'string' ? meta.name : null) ||
+        null
+
+      setCurrentUserId(supabaseUser.id)
+
+      const pending = sessionStorage.getItem(pendingRoleKey)
+      const pendingRole: UserRole | null = pending === 'teacher' ? 'teacher' : pending === 'student' ? 'student' : null
+
+      const { data: profile } = await supabase
+        .from('profiles')
+        .select('role, display_name')
+        .eq('id', supabaseUser.id)
+        .maybeSingle()
+
+      const roleFromProfile: UserRole | null =
+        profile?.role === 'teacher' ? 'teacher' : profile?.role === 'student' ? 'student' : null
+
+      const displayNameValue =
+        (profile?.display_name ? String(profile.display_name).trim() : '') ||
+        (metaName ? String(metaName).trim() : '') ||
+        ''
+
+      const resolvedRole = roleFromProfile || pendingRole || role || 'student'
+
+      if (!roleFromProfile && supabaseConfigured) {
+        const upsertRole = pendingRole || role || 'student'
+        const upsertName = displayNameValue || displayName.trim()
+        await supabase.from('profiles').upsert(
+          {
+            id: supabaseUser.id,
+            email: emailValue || null,
+            display_name: upsertName || null,
+            role: upsertRole,
+          },
+          { onConflict: 'id' },
+        )
+      }
+
+      if (pendingRole) sessionStorage.removeItem(pendingRoleKey)
+      setRole(resolvedRole)
+      setUser({
+        email: emailValue || 'unknown@supabase',
+        displayName: displayNameValue || undefined,
+        role: resolvedRole,
+      })
+    },
+    [displayName, pendingRoleKey, role],
+  )
+
+  useEffect(() => {
+    if (!supabaseConfigured) return
+    let active = true
+    const run = async () => {
+      const { data } = await supabase.auth.getSession()
+      if (!active) return
+      void loadAuthedUserFromSupabase(data.session?.user || null)
+    }
+    run()
+    const { data } = supabase.auth.onAuthStateChange((_event, session) => {
+      void loadAuthedUserFromSupabase(session?.user || null)
+    })
+    return () => {
+      active = false
+      data.subscription.unsubscribe()
+    }
+  }, [loadAuthedUserFromSupabase])
 
   useEffect(() => {
     if (!user) return
@@ -3508,28 +3572,23 @@ function App() {
 
   const onDemoGoogleLogin = useCallback(async () => {
     if (busy) return
-    if (!role) return triggerShake('Choose a role first: Student or Teacher.')
+    if (mode === 'signup' && !role) return triggerShake('Choose a role first: Student or Teacher.')
     setError(null)
     setBusy(true)
-    await new Promise((r) => setTimeout(r, 420))
-    const nextUser: AuthedUser = {
-      email: role === 'teacher' ? 'demo.teacher@gmail.com' : 'demo.student@gmail.com',
-      displayName: role === 'teacher' ? 'Demo Teacher' : 'Demo Student',
-      role,
+    try {
+      if (role) sessionStorage.setItem(pendingRoleKey, role)
+      const redirectTo = `${window.location.origin}${window.location.pathname}${window.location.search}#${mode === 'signup' ? '/' : '/'}`
+      const { error: err } = await supabase.auth.signInWithOAuth({
+        provider: 'google',
+        options: { redirectTo },
+      })
+      if (err) throw err
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : 'Google sign-in failed.'
+      triggerShake(msg)
+      setBusy(false)
     }
-    localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(nextUser))
-    setUser(nextUser)
-    setBusy(false)
-    setSuccessBurst(true)
-    window.setTimeout(() => setSuccessBurst(false), 900)
-  }, [busy, role, triggerShake])
-
-  const currentUserId = useMemo(() => {
-    if (!user) return null
-    const raw = user.email.toLowerCase()
-    const sum = Array.from(raw).reduce((acc, ch) => acc + ch.charCodeAt(0), 0)
-    return `u-${(sum % 97) + 4}`
-  }, [user])
+  }, [busy, mode, pendingRoleKey, role, triggerShake])
 
   const openLevelPicker = useCallback((skill: PracticeSkill) => {
     setLevelPickerSkill(skill)
@@ -3738,29 +3797,29 @@ function App() {
       client_id: googleClientId,
       callback: async (response) => {
         if (busy) return
-        if (!role) return triggerShake('Choose a role first: Student or Teacher.')
+        if (!supabaseConfigured) return triggerShake(supabaseConfigError || 'Supabase is not configured.')
+        if (mode === 'signup' && !role) return triggerShake('Choose a role first: Student or Teacher.')
         const credential = response.credential
         if (!credential) return triggerShake('Google sign-in failed. Please try again.')
         const payload = decodeJwtPayload(credential)
         const emailFromGoogle =
           typeof payload?.email === 'string' ? (payload.email as string) : ''
-        const nameFromGoogle =
-          typeof payload?.name === 'string' ? (payload.name as string) : undefined
         if (!emailFromGoogle) return triggerShake('Google sign-in did not return an email.')
 
         setError(null)
         setBusy(true)
-        await new Promise((r) => setTimeout(r, 420))
-        const nextUser: AuthedUser = {
-          email: emailFromGoogle,
-          displayName: nameFromGoogle,
-          role,
+        try {
+          if (mode === 'signup' && role) sessionStorage.setItem(pendingRoleKey, role)
+          const { error: err } = await supabase.auth.signInWithIdToken({ provider: 'google', token: credential })
+          if (err) throw err
+          setSuccessBurst(true)
+          window.setTimeout(() => setSuccessBurst(false), 900)
+        } catch (e) {
+          const msg = e instanceof Error ? e.message : 'Google sign-in failed.'
+          triggerShake(msg)
+        } finally {
+          setBusy(false)
         }
-        localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(nextUser))
-        setUser(nextUser)
-        setBusy(false)
-        setSuccessBurst(true)
-        window.setTimeout(() => setSuccessBurst(false), 900)
       },
       cancel_on_tap_outside: true,
     })
@@ -3775,7 +3834,7 @@ function App() {
     })
     googleHasRenderedRef.current = true
     googleRenderedModeRef.current = mode
-  }, [busy, googleClientId, googleReady, mode, role, triggerShake])
+  }, [busy, googleClientId, googleReady, mode, pendingRoleKey, role, triggerShake])
 
   function resetFormForMode(nextMode: AuthMode) {
     setMode(nextMode)
@@ -3791,7 +3850,8 @@ function App() {
     const trimmedEmail = email.trim()
     const trimmedName = displayName.trim()
 
-    if (!role) return triggerShake('Choose a role: Student or Teacher.')
+    if (!supabaseConfigured) return triggerShake(supabaseConfigError || 'Supabase is not configured.')
+    if (mode === 'signup' && !role) return triggerShake('Choose a role: Student or Teacher.')
     if (!trimmedEmail) return triggerShake('Email is required.')
     if (!isValidEmail(trimmedEmail)) return triggerShake('Enter a valid email address.')
     if (!password) return triggerShake('Password is required.')
@@ -3806,22 +3866,35 @@ function App() {
 
     setError(null)
     setBusy(true)
-    await new Promise((r) => setTimeout(r, 650))
-    const nextUser: AuthedUser = {
-      email: trimmedEmail,
-      displayName: mode === 'signup' ? trimmedName : undefined,
-      role,
+    try {
+      if (mode === 'signup') {
+        if (role) sessionStorage.setItem(pendingRoleKey, role)
+        const { error: err } = await supabase.auth.signUp({
+          email: trimmedEmail,
+          password,
+          options: {
+            data: { full_name: trimmedName },
+          },
+        })
+        if (err) throw err
+      } else {
+        const { error: err } = await supabase.auth.signInWithPassword({ email: trimmedEmail, password })
+        if (err) throw err
+      }
+      setSuccessBurst(true)
+      window.setTimeout(() => setSuccessBurst(false), 900)
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : 'Authentication failed.'
+      triggerShake(msg)
+    } finally {
+      setBusy(false)
     }
-    localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(nextUser))
-    setUser(nextUser)
-    setBusy(false)
-    setSuccessBurst(true)
-    window.setTimeout(() => setSuccessBurst(false), 900)
   }
 
-  function onLogout() {
-    localStorage.removeItem(AUTH_STORAGE_KEY)
+  async function onLogout() {
+    await supabase.auth.signOut()
     setUser(null)
+    setCurrentUserId(null)
     setPassword('')
     setConfirmPassword('')
     setRole(null)
